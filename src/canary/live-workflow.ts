@@ -3,7 +3,7 @@ import type { CanaryAuthorizationResult, PublicationRequest, PublicationResult, 
 import { validateContract } from "../contracts/validate.js";
 import { canonicalBase64ToBytes, utf8 } from "../contracts/integrity.js";
 import { MAX_REQUEST_BODY_BYTES } from "../entrypoints/publisher.js";
-import { CANARY_PUBLICATION_TARGET } from "../shared/canary-target.js";
+import { HISTORICAL_LIVE_CANARY_TARGET } from "../shared/canary-target.js";
 
 const TEST_FILE_PATH = "kirisame-canary/verification.txt";
 const TEST_FILE_CONTENT = "Kirisame live integration test.\n";
@@ -207,7 +207,7 @@ export async function runLiveCanary(
 
 async function validateLiveCanaryRequest(
   value: unknown,
-  target: typeof CANARY_PUBLICATION_TARGET | typeof APP_SCOPE_PROBE_TARGET = CANARY_PUBLICATION_TARGET,
+  target: typeof HISTORICAL_LIVE_CANARY_TARGET | typeof APP_SCOPE_PROBE_TARGET = HISTORICAL_LIVE_CANARY_TARGET,
 ): Promise<PublicationRequest | "invalid" | "out-of-scope"> {
   if (typeof value !== "string" || utf8(value).byteLength > MAX_REQUEST_BODY_BYTES) return "invalid";
 
@@ -226,7 +226,7 @@ async function validateLiveCanaryRequest(
 
 function isWithinLiveCanaryScope(
   request: PublicationRequest,
-  target: typeof CANARY_PUBLICATION_TARGET | typeof APP_SCOPE_PROBE_TARGET,
+  target: typeof HISTORICAL_LIVE_CANARY_TARGET | typeof APP_SCOPE_PROBE_TARGET,
 ): boolean {
   if (request.repository.owner.toLowerCase() !== target.owner.toLowerCase()
     || request.repository.name.toLowerCase() !== target.repository.toLowerCase()

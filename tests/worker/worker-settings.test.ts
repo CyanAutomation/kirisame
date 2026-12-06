@@ -11,7 +11,7 @@ import {
 describe("Cloudflare worker settings", () => {
   const canary = resolveCanarySettings({
     KIRISAME_CANARY_ENABLED: "true",
-    KIRISAME_CANARY_REPOSITORY: "CyanAutomation/somatic",
+    KIRISAME_CANARY_REPOSITORY: "CyanAutomation/testacoda",
     KIRISAME_CANARY_BASE_REF: "main",
   });
 

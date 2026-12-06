@@ -1,4 +1,5 @@
 import type { CanarySettings } from "./canary-settings.js";
+import { HISTORICAL_LIVE_CANARY_CALLER_ID } from "../shared/canary-target.js";
 
 export interface WorkerSettings {
   workerName: string;
@@ -35,7 +36,7 @@ export function resolveWorkerSettings(
     canaryBaseRef: canary.baseRef,
     publishingEnabled,
     ...(canaryHarness ? { callerId: "kirisame-canary-harness" }
-      : workflowInvoker ? { callerId: "kirisame-live-invoker" } : {}),
+      : workflowInvoker ? { callerId: HISTORICAL_LIVE_CANARY_CALLER_ID } : {}),
     sourceSha: environment?.GITHUB_SHA ?? "unknown",
     appVersion: environment?.KIRISAME_APP_VERSION ?? "0.1.0",
     buildTimestamp: environment?.KIRISAME_BUILD_TIMESTAMP ?? "unknown",

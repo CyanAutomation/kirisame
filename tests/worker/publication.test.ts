@@ -1,5 +1,5 @@
 import { exports } from "cloudflare:workers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import branchFixture from "../contracts/valid/branch-publication-request.json";
 import prFixture from "../contracts/valid/pr-publication-request.json";
 import type { CanaryAuthorizationResult, PublicationRequest, PublisherResponse } from "../../src/contracts/types.js";
@@ -92,6 +92,7 @@ async function seedAttributes(
 }
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await testPublisher.reset();
 });
 
@@ -713,6 +714,27 @@ describe("private and public Worker entrypoints", () => {
       code: "PUBLISHING_UNAVAILABLE",
       failureStage: "configuration",
     });
+  });
+
+  it.each([
+    ["unknown caller", "other-service", "A".repeat(43)],
+    ["invalid caller key", "soyuz", "B".repeat(43)],
+    ["missing caller key", "soyuz", ""],
+  ])("rejects %s before GitHub preflight", async (_label, callerId, apiKey) => {
+    const fetcher = vi.fn(async () => { throw new Error("preflight must not contact GitHub"); });
+    vi.stubGlobal("fetch", fetcher);
+    const publisher = productionPublisher({
+      KIRISAME_CALLER_KEYS: JSON.stringify({ soyuz: ["A".repeat(43)] }),
+    });
+
+    const result = await publisher.verifyCanaryAuthorization(callerId, apiKey);
+
+    expect(result).toEqual({
+      status: "rejected",
+      code: "UNAUTHORIZED_CALLER",
+      failureStage: "caller_authentication",
+    });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("rejects invalid caller credentials before parsing or processing the request", async () => {

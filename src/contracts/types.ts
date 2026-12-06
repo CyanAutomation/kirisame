@@ -160,7 +160,7 @@ export type CanaryAuthorizationDiagnosticStep =
   | "repository_verification";
 
 export type CanaryAuthorizationResult =
-  | { status: "verified"; repository: "CyanAutomation/somatic" }
+  | { status: "verified"; repository: "CyanAutomation/testacoda" | "CyanAutomation/somatic" }
   | {
     status: "rejected";
     code: PublicationErrorCode;

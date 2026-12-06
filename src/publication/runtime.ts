@@ -7,7 +7,10 @@ import {
   validateGitHubAppCredentials,
 } from "../github/GitHubAppAuth.js";
 import { RealGitHubAdapter } from "../github/RealGitHubAdapter.js";
-import { CANARY_PUBLICATION_TARGET } from "../shared/canary-target.js";
+import {
+  HISTORICAL_LIVE_CANARY_TARGET,
+  SOYUZ_CANARY_PUBLICATION_TARGET,
+} from "../shared/canary-target.js";
 import type { CanaryAuthorizationDiagnosticStep, CanaryAuthorizationResult } from "../contracts/types.js";
 import { hasConfiguredPublisherCallers } from "./caller-auth.js";
 import { runAuthorizationPreflightStage } from "./authorization-preflight.js";
@@ -45,10 +48,26 @@ export async function createProductionPublicationService(
   return new PublicationService(new RealGitHubAdapter(credentials, diagnosticContext));
 }
 
-/** Read-only fixed-scope App and installation-token preflight; deliberately independent of the publishing gate. */
+/** Historical fixed-scope preflight retained only for the isolated live-invoker identity. */
 export async function verifyCanaryRepositoryAuthorization(
   environment: PublisherRuntimeEnvironment,
   fetcher: typeof fetch = fetch,
+): Promise<CanaryAuthorizationResult> {
+  return verifyRepositoryAuthorization(environment, HISTORICAL_LIVE_CANARY_TARGET, fetcher);
+}
+
+/** Read-only fixed-scope Soyuz App and installation-token preflight. */
+export async function verifySoyuzCanaryAuthorization(
+  environment: PublisherRuntimeEnvironment,
+  fetcher: typeof fetch = fetch,
+): Promise<CanaryAuthorizationResult> {
+  return verifyRepositoryAuthorization(environment, SOYUZ_CANARY_PUBLICATION_TARGET, fetcher);
+}
+
+async function verifyRepositoryAuthorization(
+  environment: PublisherRuntimeEnvironment,
+  target: typeof HISTORICAL_LIVE_CANARY_TARGET | typeof SOYUZ_CANARY_PUBLICATION_TARGET,
+  fetcher: typeof fetch,
 ): Promise<CanaryAuthorizationResult> {
   let credentials: GitHubAppCredentials | undefined;
   const configuration = await runAuthorizationPreflightStage("configuration", () => {
@@ -80,13 +99,15 @@ export async function verifyCanaryRepositoryAuthorization(
         diagnostic = { step, ...(httpStatus !== undefined ? { httpStatus } : {}) };
       },
     }).resolveRepository(
-      { owner: CANARY_PUBLICATION_TARGET.owner, name: CANARY_PUBLICATION_TARGET.repository },
+      { owner: target.owner, name: target.repository },
       "pr",
     );
   });
   if (!installationScope.ok) return rejectedAuthorization(installationScope, diagnostic);
 
-  return { status: "verified", repository: "CyanAutomation/somatic" };
+  return target.repository === SOYUZ_CANARY_PUBLICATION_TARGET.repository
+    ? { status: "verified", repository: "CyanAutomation/testacoda" }
+    : { status: "verified", repository: "CyanAutomation/somatic" };
 }
 
 function rejectedAuthorization(
