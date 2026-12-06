@@ -116,7 +116,9 @@ async function verifyRepositoryAuthorization(
   if (!installationScope.ok) return rejectedAuthorization(installationScope, diagnostic);
 
   const repository = VERIFIED_CANARY_REPOSITORIES[target.repository];
-  if (!repository) throw new PublicationFailure("INTERNAL_ERROR");
+  if (!Object.prototype.hasOwnProperty.call(VERIFIED_CANARY_REPOSITORIES, target.repository) || !repository) {
+    throw new PublicationFailure("INTERNAL_ERROR");
+  }
   return { status: "verified", repository };
 }
 
