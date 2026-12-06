@@ -12,7 +12,7 @@ import { MAX_REQUEST_BODY_BYTES } from "../../src/entrypoints/publisher.js";
 let requestJson: string;
 const enabled = {
   KIRISAME_CANARY_ENABLED: "true",
-  KIRISAME_CANARY_REPOSITORY: "CyanAutomation/somatic",
+  KIRISAME_CANARY_REPOSITORY: "CyanAutomation/testacoda",
   KIRISAME_CANARY_BASE_REF: "main",
   KIRISAME_CALLER_ID: "kirisame-canary-harness",
   KIRISAME_API_KEY: "A".repeat(43),
@@ -166,7 +166,7 @@ async function makeCanaryRequest(
   overrides: { baseRef?: string } = {},
 ): Promise<string> {
   const request = structuredClone(source);
-  const repository = { owner: "cyanautomation", name: "somatic" };
+  const repository = { owner: "cyanautomation", name: "testacoda" };
   request.repository = repository;
   request.artifact.repository = repository;
   if (overrides.baseRef) {

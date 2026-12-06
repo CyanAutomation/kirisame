@@ -1,4 +1,4 @@
-import { CANARY_PUBLICATION_TARGET } from "../shared/canary-target.js";
+import { SOYUZ_CANARY_PUBLICATION_TARGET } from "../shared/canary-target.js";
 
 export interface CanarySettings {
   enabled: boolean;
@@ -39,14 +39,14 @@ export function resolveCanarySettings(environment: Record<string, string | undef
   const repository = environment.KIRISAME_CANARY_REPOSITORY?.trim() ?? "";
   const baseRef = environment.KIRISAME_CANARY_BASE_REF?.trim() ?? "";
   const [owner, name, extra] = repository.split("/");
-  const targetIsValid = owner?.toLowerCase() === CANARY_PUBLICATION_TARGET.owner.toLowerCase()
-    && name?.toLowerCase() === CANARY_PUBLICATION_TARGET.repository.toLowerCase()
+  const targetIsValid = owner?.toLowerCase() === SOYUZ_CANARY_PUBLICATION_TARGET.owner.toLowerCase()
+    && name?.toLowerCase() === SOYUZ_CANARY_PUBLICATION_TARGET.repository.toLowerCase()
     && extra === undefined
-    && baseRef === CANARY_PUBLICATION_TARGET.baseRef;
+    && baseRef === SOYUZ_CANARY_PUBLICATION_TARGET.baseRef;
   const enabled = environment.KIRISAME_CANARY_ENABLED === "true" && targetIsValid;
   return {
     enabled,
-    repository: enabled ? `${CANARY_PUBLICATION_TARGET.owner}/${CANARY_PUBLICATION_TARGET.repository}` : repository,
-    baseRef: enabled ? CANARY_PUBLICATION_TARGET.baseRef : baseRef,
+    repository: enabled ? `${SOYUZ_CANARY_PUBLICATION_TARGET.owner}/${SOYUZ_CANARY_PUBLICATION_TARGET.repository}` : repository,
+    baseRef: enabled ? SOYUZ_CANARY_PUBLICATION_TARGET.baseRef : baseRef,
   };
 }

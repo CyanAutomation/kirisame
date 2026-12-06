@@ -1,16 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublicationFailure } from "../../src/errors/publication-error.js";
+import { PublisherEntrypoint } from "../../src/entrypoints/publisher.js";
 import {
   createProductionPublicationService,
   isProductionPublishingConfigured,
   verifyCanaryRepositoryAuthorization,
+  verifySoyuzCanaryAuthorization,
 } from "../../src/publication/runtime.js";
 import { generateTestGitHubAppKeys } from "./github-test-utils.js";
 
 const callerKeys = JSON.stringify({ soyuz: ["A".repeat(43)] });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("production publication configuration", () => {
-  it("verifies only the fixed Somatic PR installation scope while publishing is disabled", async () => {
+  it("authenticates the Soyuz RPC and returns only the fixed Testacoda target", async () => {
     const { credentials } = await generateTestGitHubAppKeys();
     const calls: Array<{ path: string; method: string; body?: string }> = [];
     const fetcher: typeof fetch = async (input, init) => {
@@ -18,7 +24,56 @@ describe("production publication configuration", () => {
       const method = init?.method ?? "GET";
       const body = typeof init?.body === "string" ? init.body : undefined;
       calls.push({ path: url.pathname, method, ...(body ? { body } : {}) });
-      if (url.pathname === "/repos/CyanAutomation/somatic/installation") {
+      if (url.pathname === "/repos/CyanAutomation/testacoda/installation") return json({
+        id: 42, app_id: 3345400, account: { login: "CyanAutomation" },
+        permissions: { metadata: "read", contents: "write", pull_requests: "write" }, suspended_at: null,
+      });
+      if (url.pathname === "/app/installations/42/access_tokens") return json({
+        token: "opaque-installation-token",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        permissions: { metadata: "read", contents: "write", pull_requests: "write" },
+        repositories: [{ id: 77, full_name: "CyanAutomation/testacoda" }],
+      }, 201);
+      if (url.pathname === "/repos/CyanAutomation/testacoda") return json({ id: 77, full_name: "CyanAutomation/testacoda" });
+      throw new Error("unexpected GitHub request");
+    };
+    vi.stubGlobal("fetch", fetcher);
+    const publisher = Object.create(PublisherEntrypoint.prototype) as PublisherEntrypoint;
+    Object.defineProperty(publisher, "env", {
+      value: {
+        GITHUB_APP_ID: credentials.appId,
+        GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
+        KIRISAME_CALLER_KEYS: callerKeys,
+      },
+    });
+
+    const result = await publisher.verifyCanaryAuthorization("soyuz", "A".repeat(43));
+
+    expect(result).toEqual({ status: "verified", repository: "CyanAutomation/testacoda" });
+    expect(result).not.toEqual({ status: "verified", repository: "CyanAutomation/somatic" });
+    expect(calls.map(({ path, method }) => [path, method])).toEqual([
+      ["/repos/CyanAutomation/testacoda/installation", "GET"],
+      ["/app/installations/42/access_tokens", "POST"],
+      ["/repos/CyanAutomation/testacoda", "GET"],
+    ]);
+    expect(JSON.parse(calls[1]!.body!)).toEqual({
+      repositories: ["testacoda"],
+      permissions: { contents: "write", pull_requests: "write" },
+    });
+    expect(calls.some(({ path }) => path.includes("/git/") || path.includes("/pulls"))).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("opaque-installation-token");
+    expect(JSON.stringify(result)).not.toContain(credentials.privateKey);
+  });
+
+  it("verifies only the fixed Testacoda PR installation scope while publishing is disabled", async () => {
+    const { credentials } = await generateTestGitHubAppKeys();
+    const calls: Array<{ path: string; method: string; body?: string }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? init.body : undefined;
+      calls.push({ path: url.pathname, method, ...(body ? { body } : {}) });
+      if (url.pathname === "/repos/CyanAutomation/testacoda/installation") {
         return json({
           id: 42,
           app_id: 3345400,
@@ -32,38 +87,126 @@ describe("production publication configuration", () => {
           token: "opaque-installation-token",
           expires_at: new Date(Date.now() + 3_600_000).toISOString(),
           permissions: { metadata: "read", contents: "write", pull_requests: "write" },
-          repositories: [{ id: 77, full_name: "CyanAutomation/somatic" }],
+          repositories: [{ id: 77, full_name: "CyanAutomation/testacoda" }],
         }, 201);
       }
-      if (url.pathname === "/repos/CyanAutomation/somatic") {
-        return json({ id: 77, full_name: "CyanAutomation/somatic" });
+      if (url.pathname === "/repos/CyanAutomation/testacoda") {
+        return json({ id: 77, full_name: "CyanAutomation/testacoda" });
       }
       throw new Error("unexpected GitHub request");
     };
 
-    await expect(verifyCanaryRepositoryAuthorization({
+    const result = await verifySoyuzCanaryAuthorization({
       PUBLISHING_ENABLED: "false",
       GITHUB_APP_ID: credentials.appId,
       GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
-    }, fetcher)).resolves.toEqual({
+    }, fetcher);
+    expect(result).toEqual({
       status: "verified",
-      repository: "CyanAutomation/somatic",
+      repository: "CyanAutomation/testacoda",
     });
 
     expect(calls.map(({ path, method }) => [path, method])).toEqual([
-      ["/repos/CyanAutomation/somatic/installation", "GET"],
+      ["/repos/CyanAutomation/testacoda/installation", "GET"],
       ["/app/installations/42/access_tokens", "POST"],
-      ["/repos/CyanAutomation/somatic", "GET"],
+      ["/repos/CyanAutomation/testacoda", "GET"],
     ]);
     expect(JSON.parse(calls[1]!.body!)).toEqual({
-      repositories: ["somatic"],
+      repositories: ["testacoda"],
       permissions: { contents: "write", pull_requests: "write" },
     });
+    expect(calls.map(({ path }) => path)).not.toContain("/repos/CyanAutomation/testacoda/git/refs");
+    expect(calls.some(({ path }) => path.includes("/pulls"))).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("opaque-installation-token");
+    expect(JSON.stringify(result)).not.toContain(credentials.privateKey);
+  });
+
+  it("keeps the legacy live-invoker scope isolated to its historical Somatic fixture", async () => {
+    const { credentials } = await generateTestGitHubAppKeys();
+    const calls: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      calls.push(url.pathname);
+      if (url.pathname === "/repos/CyanAutomation/somatic/installation") return json({
+        id: 42, app_id: 3345400, account: { login: "CyanAutomation" },
+        permissions: { metadata: "read", contents: "write", pull_requests: "write" }, suspended_at: null,
+      });
+      if (url.pathname === "/app/installations/42/access_tokens") return json({
+        token: "historical-token-fixture",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        permissions: { metadata: "read", contents: "write", pull_requests: "write" },
+        repositories: [{ id: 77, full_name: "CyanAutomation/somatic" }],
+      }, 201);
+      if (url.pathname === "/repos/CyanAutomation/somatic") return json({ id: 77, full_name: "CyanAutomation/somatic" });
+      throw new Error("unexpected GitHub request");
+    };
+
+    await expect(verifyCanaryRepositoryAuthorization({
+      GITHUB_APP_ID: credentials.appId,
+      GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
+    }, fetcher)).resolves.toEqual({ status: "verified", repository: "CyanAutomation/somatic" });
+    expect(calls).toEqual([
+      "/repos/CyanAutomation/somatic/installation",
+      "/app/installations/42/access_tokens",
+      "/repos/CyanAutomation/somatic",
+    ]);
+  });
+
+  it("fails closed when GitHub returns a token scoped to a different repository", async () => {
+    const { credentials } = await generateTestGitHubAppKeys();
+    const calls: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      calls.push(url.pathname);
+      if (url.pathname.endsWith("/installation")) return json({
+        id: 42, app_id: 3345400, account: { login: "CyanAutomation" },
+        permissions: { metadata: "read", contents: "write", pull_requests: "write" }, suspended_at: null,
+      });
+      return json({
+        token: "mismatched-token-fixture",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        permissions: { metadata: "read", contents: "write", pull_requests: "write" },
+        repositories: [{ id: 77, full_name: "CyanAutomation/somatic" }],
+      }, 201);
+    };
+
+    const result = await verifySoyuzCanaryAuthorization({
+      GITHUB_APP_ID: credentials.appId,
+      GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
+    }, fetcher);
+
+    expect(result).toMatchObject({ status: "rejected", code: "GITHUB_AUTH_INVALID", failureStage: "installation_and_token_scope" });
+    expect(calls).toEqual([
+      "/repos/CyanAutomation/testacoda/installation",
+      "/app/installations/42/access_tokens",
+    ]);
+    expect(JSON.stringify(result)).not.toContain("mismatched-token-fixture");
+  });
+
+  it("requires the App's Testacoda PR permissions before issuing a token", async () => {
+    const { credentials } = await generateTestGitHubAppKeys();
+    const calls: string[] = [];
+    const fetcher: typeof fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      calls.push(url.pathname);
+      return json({
+        id: 42, app_id: 3345400, account: { login: "CyanAutomation" },
+        permissions: { metadata: "read", contents: "write", pull_requests: "read" }, suspended_at: null,
+      });
+    };
+
+    const result = await verifySoyuzCanaryAuthorization({
+      GITHUB_APP_ID: credentials.appId,
+      GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
+    }, fetcher);
+
+    expect(result).toMatchObject({ status: "rejected", code: "GITHUB_PERMISSION_DENIED", failureStage: "installation_and_token_scope" });
+    expect(calls).toEqual(["/repos/CyanAutomation/testacoda/installation"]);
   });
 
   it("reports configuration, key-format, and installation failures by stage", async () => {
     const { credentials } = await generateTestGitHubAppKeys();
-    await expect(verifyCanaryRepositoryAuthorization({
+    await expect(verifySoyuzCanaryAuthorization({
       GITHUB_APP_ID: "wrong-app-id",
       GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
     })).resolves.toEqual({
@@ -72,7 +215,7 @@ describe("production publication configuration", () => {
       failureStage: "configuration",
     });
 
-    await expect(verifyCanaryRepositoryAuthorization({
+    await expect(verifySoyuzCanaryAuthorization({
       GITHUB_APP_ID: credentials.appId,
       GITHUB_APP_PRIVATE_KEY: "malformed-key-material",
     })).resolves.toEqual({
@@ -83,7 +226,7 @@ describe("production publication configuration", () => {
 
     const responseDetail = "github-error-body-must-not-escape";
     const rejectedByGitHub: typeof fetch = async () => json({ message: responseDetail }, 401);
-    const githubFailure = await verifyCanaryRepositoryAuthorization({
+    const githubFailure = await verifySoyuzCanaryAuthorization({
       GITHUB_APP_ID: credentials.appId,
       GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
     }, rejectedByGitHub);
@@ -106,7 +249,7 @@ describe("production publication configuration", () => {
       });
       return json({ message: "sensitive-response-body" }, 201);
     };
-    const result = await verifyCanaryRepositoryAuthorization({
+    const result = await verifySoyuzCanaryAuthorization({
       GITHUB_APP_ID: credentials.appId,
       GITHUB_APP_PRIVATE_KEY: credentials.privateKey,
     }, fetcher);

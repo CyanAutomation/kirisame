@@ -14,9 +14,14 @@ import { isAuthorizedPublisherCaller } from "../publication/caller-auth.js";
 import {
   createProductionPublicationService,
   verifyCanaryRepositoryAuthorization,
+  verifySoyuzCanaryAuthorization,
   type PublisherRuntimeEnvironment,
 } from "../publication/runtime.js";
 import { utf8 } from "../contracts/integrity.js";
+import {
+  HISTORICAL_LIVE_CANARY_CALLER_ID,
+  SOYUZ_CANARY_CALLER_ID,
+} from "../shared/canary-target.js";
 
 export const MAX_REQUEST_BODY_BYTES = 9 * 1024 * 1024;
 type Publish = (request: PublicationRequest, requestId: string) => Promise<PublicationResult>;
@@ -29,8 +34,13 @@ export class PublisherEntrypoint extends WorkerEntrypoint {
     if (!(await isAuthorizedPublisherCaller(environment.KIRISAME_CALLER_KEYS, callerId, apiKey))) {
       return { status: "rejected", code: "UNAUTHORIZED_CALLER", failureStage: "caller_authentication" };
     }
+    if (callerId !== SOYUZ_CANARY_CALLER_ID && callerId !== HISTORICAL_LIVE_CANARY_CALLER_ID) {
+      return { status: "rejected", code: "UNAUTHORIZED_CALLER", failureStage: "caller_authentication" };
+    }
     try {
-      return await verifyCanaryRepositoryAuthorization(environment);
+      return callerId === SOYUZ_CANARY_CALLER_ID
+        ? await verifySoyuzCanaryAuthorization(environment)
+        : await verifyCanaryRepositoryAuthorization(environment);
     } catch (error) {
       return {
         status: "rejected",

@@ -11,7 +11,7 @@ import liveCanaryWorker, {
   runLiveCanaryAppScopeProbe,
   runLiveCanaryPreflight,
 } from "../../src/canary/live-workflow.js";
-import { CANARY_PUBLICATION_TARGET } from "../../src/shared/canary-target.js";
+import { HISTORICAL_LIVE_CANARY_TARGET } from "../../src/shared/canary-target.js";
 import { PublicationFailure } from "../../src/errors/publication-error.js";
 
 const TEST_CONTENT = "Kirisame live integration test.\n";
@@ -281,7 +281,7 @@ const directStep = {
 function liveResult(): PublicationResult {
   return {
     ...(publicationResult.value as PublicationResult),
-    repository: { owner: CANARY_PUBLICATION_TARGET.owner, name: CANARY_PUBLICATION_TARGET.repository },
+    repository: { owner: HISTORICAL_LIVE_CANARY_TARGET.owner, name: HISTORICAL_LIVE_CANARY_TARGET.repository },
     branch: {
       ref: "kirisame/p/019a6000-0000-7000-8000-000000000001",
       commitSha: "dddddddddddddddddddddddddddddddddddddddd",
@@ -295,13 +295,13 @@ function liveResult(): PublicationResult {
 }
 
 async function makeCanaryRequest(repository: Repository = {
-  owner: CANARY_PUBLICATION_TARGET.owner.toLowerCase(),
-  name: CANARY_PUBLICATION_TARGET.repository,
+  owner: HISTORICAL_LIVE_CANARY_TARGET.owner.toLowerCase(),
+  name: HISTORICAL_LIVE_CANARY_TARGET.repository,
 }): Promise<string> {
   const request = structuredClone(publicationRequest.value) as unknown as PublicationRequest;
   request.repository = repository;
   request.mode = "pr";
-  request.baseRef = CANARY_PUBLICATION_TARGET.baseRef;
+  request.baseRef = HISTORICAL_LIVE_CANARY_TARGET.baseRef;
   request.baseSha = "0d02873b71256892b4ec8026a3b0e2a5ab6aaa91";
   request.headRef = "kirisame/p/" + request.publicationId;
   request.title = "test: verify Kirisame GitHub App publication";
