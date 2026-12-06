@@ -16,6 +16,16 @@ import { hasConfiguredPublisherCallers } from "./caller-auth.js";
 import { runAuthorizationPreflightStage } from "./authorization-preflight.js";
 import { PublicationService } from "./service.js";
 
+type CanaryAuthorizationTarget =
+  | typeof HISTORICAL_LIVE_CANARY_TARGET
+  | typeof SOYUZ_CANARY_PUBLICATION_TARGET;
+type VerifiedCanaryRepository = Extract<CanaryAuthorizationResult, { status: "verified" }>["repository"];
+
+const VERIFIED_CANARY_REPOSITORIES: Record<CanaryAuthorizationTarget["repository"], VerifiedCanaryRepository> = {
+  [SOYUZ_CANARY_PUBLICATION_TARGET.repository]: "CyanAutomation/testacoda",
+  [HISTORICAL_LIVE_CANARY_TARGET.repository]: "CyanAutomation/somatic",
+};
+
 export interface PublisherRuntimeEnvironment extends Record<string, unknown> {
   PUBLISHING_ENABLED?: unknown;
   GITHUB_APP_ID?: unknown;
@@ -66,7 +76,7 @@ export async function verifySoyuzCanaryAuthorization(
 
 async function verifyRepositoryAuthorization(
   environment: PublisherRuntimeEnvironment,
-  target: typeof HISTORICAL_LIVE_CANARY_TARGET | typeof SOYUZ_CANARY_PUBLICATION_TARGET,
+  target: CanaryAuthorizationTarget,
   fetcher: typeof fetch,
 ): Promise<CanaryAuthorizationResult> {
   let credentials: GitHubAppCredentials | undefined;
@@ -105,9 +115,9 @@ async function verifyRepositoryAuthorization(
   });
   if (!installationScope.ok) return rejectedAuthorization(installationScope, diagnostic);
 
-  return target.repository === SOYUZ_CANARY_PUBLICATION_TARGET.repository
-    ? { status: "verified", repository: "CyanAutomation/testacoda" }
-    : { status: "verified", repository: "CyanAutomation/somatic" };
+  const repository = VERIFIED_CANARY_REPOSITORIES[target.repository];
+  if (!repository) throw new PublicationFailure("INTERNAL_ERROR");
+  return { status: "verified", repository };
 }
 
 function rejectedAuthorization(
