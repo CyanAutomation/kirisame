@@ -14,6 +14,20 @@ After separate operator approval, one authenticated `POST /v1/operator/kirisame/
 
 The Testacoda branch and pull-request snapshots immediately before and after the request were unchanged (20 branches and 40 pull requests); the preflight created no Testacoda branch or PR. The deployed Soyuz handler calls the fixed `verifyCanaryAuthorization` RPC only and contains no publication or intent-creation call. Do not start a canary or retry preflight until the unexpected 403 is understood. A factory canary still requires separate approval.
 
+### 403 evidence review
+
+The redacted 7 December record gives HTTP 403, body `status: 403`, and no repository or request ID. A bounded Cloudflare Workers Observability query for `/v1/operator/kirisame/preflight` over 2026-12-07 UTC returned zero matching event rows and zero invocation groups. Soyuz's recorded `wrangler.jsonc` enables persisted logs but sets `invocation_logs` to `false`; the operator route has no explicit log call. An account Access Requests query for the same day returned one record and no match for the recorded Soyuz host or route. That query is not a general HTTP ingress or WAF log. These empty results do not establish that the request missed Soyuz.
+
+At the recorded Soyuz source revision, the exact `POST` route invokes the fixed `verifyCanaryAuthorization` binding only after operator authentication and configuration checks. Its handler returns 200, 401, or 503 and includes a request ID in each response; a rejected or failed RPC maps to 503. A route miss maps to 404. At the recorded Kirisame source revision, `PublisherEntrypoint.verifyCanaryAuthorization` authenticates the `soyuz` caller and runs the fixed read-only Testacoda authorization preflight; it does not call `publish`. Neither source path documents an HTTP 403 response. The recorded 403 shape therefore does not match a response produced by that Soyuz handler.
+
+**Reachability remains unknown:** the available records do not establish whether the ingress request reached the Soyuz handler or whether Soyuz called the Kirisame binding. The lack of a request ID prevents direct correlation, and the empty telemetry query is not proof of non-execution.
+
+**Hypotheses, not findings:** an ingress Access/WAF/proxy layer may have returned the 403 before Worker dispatch; another route or gateway may have handled the request; or an outer layer may have replaced a response after the handler ran. No available evidence distinguishes these cases.
+
+If more evidence is needed, first recover the attempt's UTC timestamp and any Cloudflare Ray ID from the operator's existing redacted response capture. Query only the matching hostname, method, and route within a two-minute window, capped at 20 records. Retain only timestamp, status, Ray ID, edge action/rule category, and Worker routing outcome; redact client IPs, authorization/cookie headers, body, and query strings. If those records are unavailable, propose a separately reviewed, temporary diagnostic event at the Soyuz route and private RPC boundary with a correlation ID, fixed stage enum, HTTP/result code, and duration only. Reuse the Soyuz request ID only if Cloudflare trace propagation correlates the RPC; otherwise add an opaque, non-credential correlation argument through a reviewed API change. Do not log credentials, headers, request/response bodies, repository paths, GitHub response text, or stack traces. Do not retry the preflight to generate evidence.
+
+This review did not reread live policy or use the operator credential. The live policy check and one read-only operator check were not performed because reachability remains unresolved and the stop-on-uncertainty gate is not satisfied.
+
 ## Private typed RPC interface
 
 ### Default publication policy
