@@ -6,7 +6,13 @@ The sole eligible canary target is `CyanAutomation/testacoda`, base `main`, mode
 
 The public v1 publication request, private Service Binding, Kirisame caller authentication, repository-scoped App token, and separate `SOYUZ_OPERATOR_API_TOKEN` are unchanged. Contract version remains `1`. The operator-only preflight cannot publish and fails closed on missing or invalid credentials, any mismatched response target, or incompatible repository versions. The historical `kirisame-live-invoker` and its Somatic fixtures remain isolated historical records; they are not eligible for another canary or a fallback path.
 
-This is code and runbook preparation only. No production Worker, Cloudflare setting, secret binding, GitHub App installation, Testacoda protection, live preflight, or canary PR was changed or exercised. Keep dispatch disabled during commissioning. The next approval is for one read-only operator check through the real Soyuz binding; a factory canary requires a later separate approval.
+### Live read-only check — 2026-12-07
+
+Cloudflare showed Kirisame source `f041a6f70fbb20c9e9dda0ce63c17654e1ac3e87` and Soyuz source `ee022483d97b4888773238d786efc5ed6524595c`, each serving 100% traffic. The Soyuz production `KIRISAME` binding targets `kirisame.PublisherEntrypoint`; `PUBLICATION_DISPATCH_ENABLED` is `false`; the sole allowlist entry is `CyanAutomation/testacoda`, base `main`, mode `pr`. The `SOYUZ_OPERATOR_API_TOKEN` binding is present as `secret_text`; no secret values were recorded.
+
+After separate operator approval, one authenticated `POST /v1/operator/kirisame/preflight` was sent. It returned HTTP 403 with numeric body status `403`, no repository, and no request ID; the credential was not echoed. This is not the required HTTP 200 result and is outside the handler's documented 200/401/503 outcomes. The preflight is **not verified**. No retry was made; dispatch remains off.
+
+The Testacoda branch and pull-request snapshots immediately before and after the request were unchanged (20 branches and 40 pull requests); the preflight created no Testacoda branch or PR. The deployed Soyuz handler calls the fixed `verifyCanaryAuthorization` RPC only and contains no publication or intent-creation call. Do not start a canary or retry preflight until the unexpected 403 is understood. A factory canary still requires separate approval.
 
 ## Private typed RPC interface
 
