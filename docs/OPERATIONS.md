@@ -2,11 +2,11 @@
 
 The dated commissioning entries below are historical evidence and are not a current deployment inventory. For the latest separately verified Worker settings, D1 migration, Kaseki host, and Phase 2C.2 canary status, see the [Soyuz Phase 2C.1 readiness snapshot](https://github.com/CyanAutomation/soyuz/blob/main/docs/PHASE-2C1-READINESS.md).
 
-## Testacoda preflight preparation (not run)
+## Testacoda preflight preparation (historical)
 
 **Only eligible target:** `CyanAutomation/testacoda`, base `main`, mode `pr`. The staged code keeps this destination fixed in both repositories. Kirisame checks the Testacoda installation and requests an App token scoped to that repository with `contents:write` and `pull_requests:write`; Soyuz accepts only the exact verified repository response. The public v1 publication contract, private Service Binding, Soyuz caller authentication, separate operator token, and direct-write/merge controls are unchanged.
 
-This change prepares code, tests, and runbooks only. No production setting or secret binding was changed, no real preflight was run, and no Testacoda PR was created. The last recorded production settings include an old Somatic allowlist and dispatch enabled; treat those values as archived and ineligible. Do not contact Somatic. Do not invoke the historical `kirisame-live-invoker` or retarget its Somatic fixture.
+This section describes the original code and runbook preparation. See the [7 December live preflight record](SOYUZ-INTEGRATION.md#live-read-only-check--2026-12-07) for the later attempt and current stop condition. The old Somatic allowlist and dispatch-enabled settings are historical and ineligible. Do not contact Somatic or invoke or retarget the historical `kirisame-live-invoker`.
 
 ### Manual gates and deployment order
 
@@ -198,4 +198,6 @@ Use the Cloudflare dashboard: **Workers & Pages → kirisame → Deployments**, 
 
 ## Current production publishing gates
 
-The isolated Kirisame receiver and PR #128 commissioning are historical evidence. The last recorded Soyuz snapshot lists a Somatic-only policy and dispatch enabled; Somatic is archived and those values must not be treated as an eligible target or a deployment approval. The readiness snapshot also records unresolved active leases, operator preflight and deployed Soyuz/Kaseki provenance gates. Do not start a canary until the exact Testacoda target and every required gate in the [Soyuz readiness snapshot and later factory-canary procedure](https://github.com/CyanAutomation/soyuz/blob/main/docs/PHASE-2C1-READINESS.md) are verified. Never use the public Worker URL as Soyuz's integration endpoint.
+The isolated Kirisame receiver and PR #128 commissioning are historical evidence. Live reads on 2026-12-07 confirmed Kirisame source `f041a6f70fbb20c9e9dda0ce63c17654e1ac3e87` and Soyuz source `ee022483d97b4888773238d786efc5ed6524595c`, both at 100% traffic. Soyuz's production Service Binding points to `kirisame.PublisherEntrypoint`, dispatch is `false`, and the sole policy is `CyanAutomation/testacoda` on `main` in `pr` mode.
+
+The separately approved read-only operator preflight was attempted once and returned HTTP 403, not the required verified Testacoda response. No retry was made. Before and after snapshots of Testacoda showed no branch or pull-request change; the deployed preflight handler calls only the fixed authorization-check RPC, with no publication-intent creation path. Keep dispatch disabled and do not start a canary until the 403 is understood. See the [Soyuz integration and preflight record](SOYUZ-INTEGRATION.md) and [Soyuz readiness snapshot and later factory-canary procedure](https://github.com/CyanAutomation/soyuz/blob/main/docs/PHASE-2C1-READINESS.md). Never use the public Worker URL as Soyuz's integration endpoint.
