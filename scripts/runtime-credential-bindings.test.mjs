@@ -2,12 +2,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const config = await readFile(new URL("../cloudflare.config.ts", import.meta.url), "utf8");
-const secretBindingNames = [...config.matchAll(/^\s+([A-Z][A-Z0-9_]*): bindings\.secret\(\),$/gm)]
-  .map(([, name]) => name)
-  .sort();
+test("Cloudflare config retains the named runtime credential bindings", async () => {
+  let config;
+  try {
+    config = await readFile(new URL("../cloudflare.config.ts", import.meta.url), "utf8");
+  } catch (error) {
+    assert.fail(`Failed to read cloudflare.config.ts: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
-test("Cloudflare config retains the named runtime credential bindings", () => {
+  const secretBindingNames = [...config.matchAll(/^\s+([A-Z][A-Z0-9_]*): bindings\.secret\(\),$/gm)]
+    .map(([, name]) => name)
+    .sort();
+
   assert.deepEqual(secretBindingNames, [
     "GITHUB_APP_PRIVATE_KEY",
     "KIRISAME_API_KEY",
