@@ -5,11 +5,18 @@ import prFixture from "../contracts/valid/pr-publication-request.json";
 import type { CanaryAuthorizationResult, PublicationRequest, PublisherResponse } from "../../src/contracts/types.js";
 import { canonicalizeJson } from "../../src/contracts/canonicalize.js";
 import { bytesToBase64, sha256Hex, utf8 } from "../../src/contracts/integrity.js";
-import { validateResultAgainstRequest } from "../../src/contracts/validate.js";
+import { validateContract, validateResultAgainstRequest } from "../../src/contracts/validate.js";
 import { MockGitHubAdapter } from "../../src/github/MockGitHubAdapter.js";
 import { gitBlobSha } from "../../src/github/git-objects.js";
 import { PublicationService } from "../../src/publication/service.js";
 import { PublisherEntrypoint } from "../../src/entrypoints/publisher.js";
+import {
+  TESTACODA_BASE_SHA,
+  TESTACODA_README_APPROVED_LINE,
+  TESTACODA_README_BASE,
+  TESTACODA_README_BLOB_SHA,
+  TESTACODA_README_OLD_LINE,
+} from "../fixtures/testacoda-readme.js";
 
 interface TestPublisher {
   publish(requestJson: string): Promise<PublisherResponse>;
@@ -45,6 +52,47 @@ async function harness(request: PublicationRequest) {
   await adapter.seedForRequest(request);
   const service = new PublicationService(adapter);
   return { adapter, service };
+}
+
+async function makeTestacodaReadmeRequest(): Promise<PublicationRequest> {
+  const request = makeRequest("pr", "019a6000-0000-7000-8000-000000000041");
+  const repository = { owner: "cyanautomation", name: "testacoda" };
+  const baseBytes = utf8(TESTACODA_README_BASE);
+  expect(await gitBlobSha(baseBytes)).toBe(TESTACODA_README_BLOB_SHA);
+  expect(TESTACODA_README_BASE.split(TESTACODA_README_OLD_LINE)).toHaveLength(2);
+  const updatedReadme = TESTACODA_README_BASE.replace(TESTACODA_README_OLD_LINE, TESTACODA_README_APPROVED_LINE);
+  const content = utf8(updatedReadme);
+
+  request.repository = repository;
+  request.baseRef = "main";
+  request.baseSha = TESTACODA_BASE_SHA;
+  request.headRef = `kirisame/p/${request.publicationId}`;
+  request.title = "Link metrics methodology in README";
+  request.body = "Turn the documented metrics methodology path into a relative link.";
+  request.artifact = {
+    ...request.artifact,
+    repository,
+    baseRef: "main",
+    baseSha: TESTACODA_BASE_SHA,
+    fileCount: 1,
+    totalBytes: content.byteLength,
+    files: [{
+      operation: "modify",
+      path: "README.md",
+      baseBlobSha: TESTACODA_README_BLOB_SHA,
+      content: {
+        mediaType: "text/plain; charset=utf-8",
+        encoding: "base64",
+        byteLength: content.byteLength,
+        sha256: await sha256Hex(content),
+        data: bytesToBase64(content),
+      },
+    }],
+  };
+  await refreshRequest(request);
+  const validation = await validateContract("publication-request", request);
+  expect(validation.valid).toBe(true);
+  return request;
 }
 
 async function refreshRequest(request: PublicationRequest, baseSha?: string): Promise<void> {
@@ -119,6 +167,42 @@ describe("mock publication application", () => {
     expect(replay.outcome).toBe("pr_published");
     expect(adapter.count("createRef")).toBe(1);
     expect(adapter.count("createPullRequest")).toBe(1);
+    expect(await validateResultAgainstRequest(request, replay)).toEqual([]);
+  });
+
+  it("reconciles the pinned Testacoda README after a lost PR acknowledgement and identical replay", async () => {
+    const request = await makeTestacodaReadmeRequest();
+    const adapter = new MockGitHubAdapter();
+    await adapter.seedForRequest(request, {
+      baseSha: TESTACODA_BASE_SHA,
+      files: [{ path: "README.md", content: TESTACODA_README_BASE }],
+    });
+    const service = new PublicationService(adapter);
+    adapter.injectFault("createPullRequest", { code: "GITHUB_TIMEOUT", afterMutation: true });
+
+    const first = await service.publish(request);
+    const replay = await service.publish(request);
+
+    expect(first.outcome).toBe("pr_published");
+    expect(replay.outcome).toBe("pr_published");
+    expect(first.repository).toEqual({ owner: "cyanautomation", name: "testacoda" });
+    expect(first.branch?.ref).toBe(request.headRef);
+    expect(first.pullRequest?.number).toBe(replay.pullRequest?.number);
+    expect(first.branch?.reused).toBe(true);
+    expect(replay.branch?.reused).toBe(true);
+    expect(adapter.count("createRef")).toBe(1);
+    expect(adapter.count("createPullRequest")).toBe(1);
+    expect((await adapter.listPullRequests(request.repository, request.headRef, request.baseRef))).toHaveLength(1);
+
+    const headSha = await adapter.readRef(request.repository, request.headRef);
+    const head = headSha ? await adapter.readCommit(request.repository, headSha) : undefined;
+    const entries = head ? await adapter.readTree(request.repository, head.treeSha) : [];
+    expect(entries.map((entry) => entry.path)).toEqual(["README.md"]);
+    const readmeEntry = entries.find((entry) => entry.path === "README.md");
+    const readmeBytes = readmeEntry ? await adapter.readBlob(request.repository, readmeEntry.sha) : undefined;
+    expect(readmeBytes && new TextDecoder().decode(readmeBytes)).toBe(
+      TESTACODA_README_BASE.replace(TESTACODA_README_OLD_LINE, TESTACODA_README_APPROVED_LINE),
+    );
     expect(await validateResultAgainstRequest(request, replay)).toEqual([]);
   });
 
@@ -737,13 +821,21 @@ describe("private and public Worker entrypoints", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("rejects invalid caller credentials before parsing or processing the request", async () => {
-    const key = "A".repeat(43);
-    const publisher = productionPublisher({ KIRISAME_CALLER_KEYS: JSON.stringify({ soyuz: [key] }) });
-    const response = await publisher.publish("not-json", "soyuz", "B".repeat(43));
+  it.each([
+    ["missing", ""],
+    ["mismatched", "B".repeat(43)],
+  ])("does not publish when the Soyuz caller authorization is %s", async (_label, suppliedKey) => {
+    const configuredKey = "A".repeat(43);
+    const fetcher = vi.fn(async () => { throw new Error("unauthorized publication must not contact GitHub"); });
+    vi.stubGlobal("fetch", fetcher);
+    const publisher = productionPublisher({ KIRISAME_CALLER_KEYS: JSON.stringify({ soyuz: [configuredKey] }) });
+    const request = await makeTestacodaReadmeRequest();
+
+    const response = await publisher.publish(JSON.stringify(request), "soyuz", suppliedKey);
 
     expect(response).toMatchObject({ code: "UNAUTHORIZED_CALLER", classification: "policy" });
-    expect(JSON.stringify(response)).not.toContain(key);
+    expect(JSON.stringify(response)).not.toContain(configuredKey);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("maps preflight failures to a safe result without returning the key", async () => {

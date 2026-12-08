@@ -30,6 +30,12 @@ import type {
 
 export type { MockFault } from "./mock-faults.js";
 
+/** Test-only sparse snapshot keyed by an external SHA; it does not hash-bind the commit to the tree or model unlisted paths. */
+export interface MockBaseSnapshot {
+  baseSha: string;
+  files: readonly { path: string; content: string }[];
+}
+
 export class MockGitHubAdapter implements GitHubAdapter {
   readonly operations: GitHubOperation[] = [];
   readonly #repositories = new Map<string, MockRepositoryState>();
@@ -49,11 +55,11 @@ export class MockGitHubAdapter implements GitHubAdapter {
     this.#nextPullRequestNumber = 1;
   }
 
-  async seedForRequest(request: PublicationRequest): Promise<void> {
+  async seedForRequest(request: PublicationRequest, snapshot?: MockBaseSnapshot): Promise<void> {
     if (this.#repositories.has(repositoryKey(request.repository))) return;
     const blobs = new Map<string, Uint8Array>();
     const leaves: GitTreeEntry[] = [];
-    for (const file of MOCK_BASE_FILES) {
+    for (const file of snapshot?.files ?? MOCK_BASE_FILES) {
       const bytes = utf8(file.content);
       const sha = await gitBlobSha(bytes);
       blobs.set(sha, bytes);
@@ -62,8 +68,11 @@ export class MockGitHubAdapter implements GitHubAdapter {
     const trees = new Map<string, GitTreeEntry[]>();
     const rootTreeSha = await buildMockTree(trees, leaves);
     const baseCommitContent = mockCommitContent(rootTreeSha, undefined, "mock base commit");
-    const baseSha = await gitCommitSha(baseCommitContent);
-    if (baseSha !== request.baseSha) throw new PublicationFailure("BASE_TREE_CONFLICT");
+    const calculatedBaseSha = await gitCommitSha(baseCommitContent);
+    const baseSha = snapshot?.baseSha ?? calculatedBaseSha;
+    if (baseSha !== request.baseSha || (!snapshot && calculatedBaseSha !== request.baseSha)) {
+      throw new PublicationFailure("BASE_TREE_CONFLICT");
+    }
     const baseCommit: GitCommit = {
       sha: baseSha,
       treeSha: rootTreeSha,
