@@ -11,7 +11,7 @@
     "pretest:worker": "npm run generate:contracts",
     "test:worker": "vitest run --coverage",
     "health": "npm run test:worker && npx fallow health --hotspots --targets --coverage coverage/coverage-final.json",
-    "test": "npm run test:contracts && npm run test:worker",
+    "test": "node --test scripts/runtime-credential-bindings.test.mjs && npm run test:contracts && npm run test:worker",
     "prebuild": "npm run generate:contracts",
     "build": "node scripts/run-cf.mjs build",
     "pretypecheck": "npm run build",
