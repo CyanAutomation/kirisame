@@ -10,6 +10,7 @@
     "test:contracts": "node --import tsx --test tests/contracts/contract.test.mjs",
     "pretest:worker": "npm run generate:contracts",
     "test:worker": "vitest run --coverage",
+    "test:captured-publication": "vitest run --config vitest.publication-intent-07.config.ts tests/worker/soyuz-captured-publication.test.ts --coverage=false",
     "health": "npm run test:worker && npx fallow health --hotspots --targets --coverage coverage/coverage-final.json",
     "test": "node --test scripts/runtime-credential-bindings.test.mjs && npm run test:contracts && npm run test:worker",
     "prebuild": "npm run generate:contracts",
