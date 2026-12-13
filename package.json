@@ -16,7 +16,7 @@
     "prebuild": "npm run generate:contracts",
     "build": "node scripts/run-cf.mjs build",
     "pretypecheck": "npm run build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ./node_modules/typescript-native/bin/tsc --noEmit",
     "lint": "eslint .",
     "predev": "npm run generate:contracts",
     "dev": "node scripts/run-cf.mjs dev",
@@ -37,7 +37,8 @@
     "eslint": "^10.16.0",
     "fallow": "^3.53.0",
     "tsx": "^4.23.15",
-    "typescript": "^6.0.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-native": "npm:typescript@7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.1"
   },
