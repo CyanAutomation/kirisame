@@ -23,7 +23,7 @@
     "deploy": "node scripts/run-cf.mjs deploy"
   },
   "dependencies": {
-    "canonicalize": "2.1.0"
+    "canonicalize": "5.1.0"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.0-rc.9",
