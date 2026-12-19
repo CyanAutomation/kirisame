@@ -45,9 +45,6 @@
   "overrides": {
     "cross-spawn": "7.1.2",
     "minimatch": "11.0.10",
-    "ws": "8.23.1",
-    "@cloudflare/vitest-plugin": {
-      "miniflare": "5.20261201.0-beta"
-    }
+    "ws": "8.23.1"
   }
 }
