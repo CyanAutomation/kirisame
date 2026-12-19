@@ -15,6 +15,7 @@ updates:
           - "@cloudflare/vite-plugin"
           - "@cloudflare/vitest-plugin"
           - "@cloudflare/runtime-types"
+          - "cf"
           - "miniflare"
           - "vite"
           - "vitest"
