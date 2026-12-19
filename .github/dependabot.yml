@@ -11,7 +11,7 @@ updates:
       cloudflare-toolchain:
         applies-to: version-updates
         patterns:
-          - "cf"
+          - "@cloudflare/*"
           - "@cloudflare/vite-plugin"
           - "@cloudflare/vitest-plugin"
           - "@cloudflare/runtime-types"
