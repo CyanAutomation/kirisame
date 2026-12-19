@@ -7,6 +7,19 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # Keep the Cloudflare build / Worker test toolchain out of unrelated batches.
+      cloudflare-toolchain:
+        applies-to: version-updates
+        patterns:
+          - "@cloudflare/*"
+          - "@cloudflare/vite-plugin"
+          - "@cloudflare/vitest-plugin"
+          - "@cloudflare/runtime-types"
+          - "miniflare"
+          - "vite"
+          - "vitest"
+          - "@vitest/coverage-v8"
+        update-types: [minor, patch]
       npm-dev-routine:
         applies-to: version-updates
         dependency-type: development
