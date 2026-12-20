@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { escapeHtml, renderCodeBlock } from "../../src/entrypoints/api-docs-components.js";
 import worker, { PUBLIC_ROUTE_PATHS } from "../../src/entrypoints/public.js";
 
 function openApiReferences(value: unknown): string[] {
@@ -23,6 +24,16 @@ function isKnownComponentReference(
   if (!match) return false;
   return components?.[match[1] as "schemas" | "responses"]?.[match[2]] !== undefined;
 }
+
+describe("API reference UI components", () => {
+  it("escapes HTML and labels keyboard-scrollable code blocks", () => {
+    const markup = renderCodeBlock("response-example", "Example response · application/json", "<&\"'>");
+
+    expect(escapeHtml("<&\"'>")).toBe("&lt;&amp;&quot;&#39;&gt;");
+    expect(markup).toContain('<figcaption id="response-example-label">Example response · application/json</figcaption>');
+    expect(markup).toContain('<pre class="code-example-content" role="region" aria-labelledby="response-example-label" tabindex="0"><code>&lt;&amp;&quot;&#39;&gt;</code></pre>');
+  });
+});
 
 describe("public diagnostics", () => {
   it("reports sanitized build provenance without exposing bindings", async () => {
@@ -88,9 +99,31 @@ describe("public diagnostics", () => {
     expect(html).toContain("Kirisame API reference");
     expect(html).toContain('href="/openapi.json"');
     expect(html).toContain("private Cloudflare Service Binding");
+    expect(html).toContain("It is not a public HTTP endpoint.");
+    expect(html).not.toContain("/internal/v1/publications");
+    expect(html).toContain(".notice code { overflow-wrap: anywhere; }");
     expect(html).toContain("Unmatched paths");
     expect(html).toContain("Example response");
     expect(html).toContain("&quot;status&quot;: &quot;ok&quot;");
+    expect(html).toContain('<nav class="operation-nav" aria-label="Public HTTP operations">');
+    expect(html).toContain('<li><a href="#getServiceInfo">Get service metadata <span class="operation-nav-route">GET /</span></a></li>');
+    expect(html).toContain('<li><a href="#getApiReferenceAlias">View the API reference <span class="operation-nav-route">GET /docs</span></a></li>');
+    expect(html).toContain('<li><a href="#getApiReference">View the API reference <span class="operation-nav-route">GET /docs/</span></a></li>');
+    expect(html).toContain('<article class="operation" aria-labelledby="getServiceInfo">');
+    expect(html).toContain('<h2 id="getServiceInfo">Get service metadata</h2>');
+    expect(html).toContain('<h2 id="getApiReferenceAlias">View the API reference</h2>');
+    expect(html).toContain('<h2 id="getApiReference">View the API reference</h2>');
+    expect(html).toContain("Private publishing interface");
+    expect(html.indexOf("Private publishing interface")).toBeLessThan(html.indexOf('<nav class="operation-nav" aria-label="Public HTTP operations">'));
+    const jumpTargetIds = [...html.matchAll(/<li><a href="#([^"]+)"/gu)].map(([, id]) => id);
+    const operationHeadingIds = [...html.matchAll(/<article class="operation" aria-labelledby="([^"]+)"/gu)].map(([, id]) => id);
+    expect(jumpTargetIds).toEqual(operationHeadingIds);
+    const codeBlocks = [...html.matchAll(/<pre\b[^>]*>/gu)].map(([tag]) => tag);
+    const labelIds = [...html.matchAll(/<figcaption id="([^"]+)">/gu)].map(([, id]) => id);
+    const describedByIds = codeBlocks.map((tag) => /aria-labelledby="([^"]+)"/u.exec(tag)?.[1]);
+    expect(codeBlocks.length).toBeGreaterThan(0);
+    expect(codeBlocks.every((tag) => /role="region"/u.test(tag) && /tabindex="0"/u.test(tag))).toBe(true);
+    expect(describedByIds).toEqual(labelIds);
     expect(html).not.toContain("<script");
     expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
