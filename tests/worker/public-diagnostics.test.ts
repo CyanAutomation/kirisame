@@ -113,6 +113,7 @@ describe("public diagnostics", () => {
     expect(html).toContain('<h2 id="getServiceInfo">Get service metadata</h2>');
     expect(html).toContain('<h2 id="getApiReferenceAlias">View the API reference</h2>');
     expect(html).toContain('<h2 id="getApiReference">View the API reference</h2>');
+    expect(html).toContain("Private publishing interface");
     expect(html.indexOf("Private publishing interface")).toBeLessThan(html.indexOf('<nav class="operation-nav" aria-label="Public HTTP operations">'));
     const jumpTargetIds = [...html.matchAll(/<li><a href="#([^"]+)"/gu)].map(([, id]) => id);
     const operationHeadingIds = [...html.matchAll(/<article class="operation" aria-labelledby="([^"]+)"/gu)].map(([, id]) => id);
