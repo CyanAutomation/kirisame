@@ -1,4 +1,6 @@
 import openApiSource from "../../docs/openapi.json";
+import { escapeHtml, renderCodeBlock, renderOperationCard, renderOperationNavigation } from "./api-docs-components.js";
+import type { OperationNavigationItem } from "./api-docs-components.js";
 
 type ApiResponseContent = {
   schema?: unknown;
@@ -54,10 +56,21 @@ export function apiDocsResponse(): Response {
 }
 
 function renderApiDocs(): string {
-  const operations = Object.entries(openApiDocument.paths)
-    .flatMap(([path, pathItem]) => pathItem.get ? [renderOperation(path, pathItem.get)] : [])
+  let codeBlockIndex = 0;
+  const nextCodeBlockId = (): string => `code-example-${codeBlockIndex++}`;
+  const publicOperations = Object.entries(openApiDocument.paths)
+    .flatMap(([path, pathItem]) => pathItem.get ? [{ path, operation: pathItem.get }] : []);
+  const navigationItems: OperationNavigationItem[] = publicOperations.map(({ path, operation }) => ({
+    operationId: operation.operationId,
+    method: "GET",
+    path,
+    summary: operation.summary,
+  }));
+  const operationNavigation = renderOperationNavigation(navigationItems);
+  const operations = publicOperations
+    .map(({ path, operation }) => renderOperation(path, operation, nextCodeBlockId))
     .join("\n");
-  const notFoundResponse = renderResponse("404", { $ref: "#/components/responses/NotFound" });
+  const notFoundResponse = renderResponse("404", { $ref: "#/components/responses/NotFound" }, nextCodeBlockId);
 
   return `<!doctype html>
 <html lang="en">
@@ -83,7 +96,14 @@ function renderApiDocs(): string {
       .spec-link { display: inline-block; margin-top: 4px; color: #075fa8; font-weight: 700; }
       .notice { margin: 20px 0 36px; padding: 18px 20px; border-left: 5px solid #c88716; }
       .notice p:last-child { margin-bottom: 0; }
+      .notice code { overflow-wrap: anywhere; }
       a { color: #075fa8; }
+      .operation-nav { margin: 20px 0 28px; padding: 18px 20px; border: 1px solid #d8e0e6; border-radius: 12px; background: #fff; }
+      .operation-nav h2 { margin-bottom: 10px; font-size: 1rem; }
+      .operation-nav ul { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0; padding: 0; list-style: none; }
+      .operation-nav li { flex: 1 1 220px; min-width: 0; }
+      .operation-nav a { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-block-size: 24px; padding: 3px 2px; }
+      .operation-nav-route { color: #526271; font-size: .85rem; }
       .operation { margin: 16px 0; padding: 22px; }
       .operation-title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
       .method { padding: 5px 9px; border-radius: 6px; background: #e1f3e8; color: #176b37; font-size: .75rem; font-weight: 800; letter-spacing: .06em; }
@@ -92,8 +112,10 @@ function renderApiDocs(): string {
       .operation-id { margin: 0 0 12px; color: #526271; font-size: .85rem; }
       .response { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e3e9ed; }
       .response-code { display: inline-block; min-width: 42px; margin-right: 8px; font-weight: 800; }
-      .media-type { margin: 10px 0 6px; color: #526271; font-size: .85rem; }
-      pre { max-height: 360px; overflow: auto; margin: 8px 0 0; padding: 14px; border-radius: 8px; background: #f4f7f9; font-size: .8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .code-example { min-width: 0; margin: 8px 0 0; }
+      .code-example figcaption { margin: 10px 0 6px; color: #526271; font-size: .85rem; }
+      .code-example-content { max-width: 100%; max-height: 360px; overflow: auto; margin: 0; padding: 14px; border-radius: 8px; background: #f4f7f9; font-size: .8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .code-example-content:focus-visible { outline: 3px solid #075fa8; outline-offset: 2px; }
       footer { padding: 20px 0; color: #526271; font-size: .85rem; }
       @media (max-width: 560px) { main { margin-top: 20px; } header, .operation { padding: 20px; } }
     </style>
@@ -110,6 +132,7 @@ function renderApiDocs(): string {
         <h2>Private publishing interface</h2>
         <p>Publishing is available only through the authenticated private Cloudflare Service Binding RPC, using <code>PublisherEntrypoint.publish(requestJson, callerId, apiKey)</code>. It is not a public HTTP endpoint. See the <a href="https://github.com/CyanAutomation/kirisame/blob/main/docs/SOYUZ-INTEGRATION.md">Soyuz integration guide</a>.</p>
       </aside>
+      ${operationNavigation}
       <section aria-label="HTTP operations">
         ${operations}
       </section>
@@ -124,27 +147,29 @@ function renderApiDocs(): string {
 </html>`;
 }
 
-function renderOperation(path: string, operation: ApiOperation): string {
+function renderOperation(path: string, operation: ApiOperation, nextCodeBlockId: () => string): string {
   const responses = Object.entries(operation.responses)
-    .map(([status, response]) => renderResponse(status, response))
+    .map(([status, response]) => renderResponse(status, response, nextCodeBlockId))
     .join("\n");
 
-  return `<article class="operation" id="${escapeHtml(operation.operationId)}">
-  <div class="operation-title"><span class="method">GET</span><code class="route">${escapeHtml(path)}</code><h2>${escapeHtml(operation.summary)}</h2></div>
-  <p class="operation-id">${escapeHtml(operation.operationId)}${operation.tags?.length ? ` · ${escapeHtml(operation.tags.join(", "))}` : ""}</p>
-  <p>${escapeHtml(operation.description)}</p>
-  <h3>Responses</h3>
-  ${responses}
-</article>`;
+  return renderOperationCard({
+    operationId: operation.operationId,
+    method: "GET",
+    path,
+    summary: operation.summary,
+    description: operation.description,
+    ...(operation.tags ? { tags: operation.tags } : {}),
+    responseMarkup: responses,
+  });
 }
 
-function renderResponse(status: string, response: ApiResponse): string {
+function renderResponse(status: string, response: ApiResponse, nextCodeBlockId: () => string): string {
   const resolvedResponse = resolveResponse(response);
   const headers = Object.entries(resolvedResponse.headers ?? {})
-    .map(([name, header]) => `<div class="response-header"><p><strong>${escapeHtml(name)} header:</strong> ${escapeHtml(header.description ?? "")}</p>${header.schema ? `<pre><code>${escapeHtml(JSON.stringify(header.schema, null, 2))}</code></pre>` : ""}</div>`)
+    .map(([name, header]) => `<div class="response-header"><p><strong>${escapeHtml(name)} header:</strong> ${escapeHtml(header.description ?? "")}</p>${header.schema ? renderCodeBlock(nextCodeBlockId(), `${name} header schema`, JSON.stringify(header.schema, null, 2)) : ""}</div>`)
     .join("");
   const content = Object.entries(resolvedResponse.content ?? {})
-    .map(([mediaType, media]) => `<p class="media-type">${escapeHtml(mediaType)}${media.schema ? ` · schema` : ""}</p>${media.schema ? `<pre><code>${escapeHtml(JSON.stringify(resolveSchema(media.schema), null, 2))}</code></pre>` : ""}${media.example !== undefined ? `<p class="media-type">Example response</p><pre><code>${escapeHtml(JSON.stringify(media.example, null, 2))}</code></pre>` : ""}`)
+    .map(([mediaType, media]) => `${media.schema ? renderCodeBlock(nextCodeBlockId(), `${mediaType} schema`, JSON.stringify(resolveSchema(media.schema), null, 2)) : ""}${media.example !== undefined ? renderCodeBlock(nextCodeBlockId(), `Example response · ${mediaType}`, JSON.stringify(media.example, null, 2)) : ""}`)
     .join("");
 
   return `<div class="response"><p><span class="response-code">${escapeHtml(status)}</span>${escapeHtml(resolvedResponse.description ?? "Response")}</p>${headers}${content}</div>`;
@@ -178,17 +203,4 @@ function resolveSchema(schema: unknown, seenReferences = new Set<string>()): unk
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/gu, (character) => {
-    switch (character) {
-      case "&": return "&amp;";
-      case "<": return "&lt;";
-      case ">": return "&gt;";
-      case '"': return "&quot;";
-      case "'": return "&#39;";
-      default: return character;
-    }
-  });
 }
