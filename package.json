@@ -5,6 +5,8 @@
   "type": "module",
   "description": "Contract-validated Cloudflare Worker foundation for Kirisame publication.",
   "scripts": {
+    "fallow:audit": "./node_modules/.bin/fallow audit",
+    "fallow:staged": "npm run fallow:audit -- --staged --gate new-only",
     "generate:contracts": "node scripts/generate-contract-validators.mjs",
     "pretest:contracts": "npm run generate:contracts",
     "test:contracts": "node --import tsx --test tests/contracts/contract.test.mjs",
