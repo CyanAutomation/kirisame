@@ -37,7 +37,7 @@
     "ajv-formats": "3.0.1",
     "cf": "1.1.0",
     "eslint": "^10.17.0",
-    "fallow": "^3.57.0",
+    "fallow": "3.59.1",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-native": "npm:typescript@7.0.2",
