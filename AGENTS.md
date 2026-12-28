@@ -15,6 +15,11 @@ This file gives coding agents project-specific context. Keep it short and update
 - Generated or vendored code:
 - Sensitive areas:
 
+## Programmatic capability parity
+
+- For each meaningful user-visible data read or domain action, provide a documented, typed, tested programmatic equivalent where appropriate. Share domain logic, validation, and authorization across callers. Do not weaken authorization, expose privileged operations outside existing authorization/trust boundaries, or add endpoints for presentation-only behavior. New features should demonstrate parity or document a concise rationale.
+- Publication remains private Service Binding RPC behind trusted orchestration authorization; public HTTP stays limited to service metadata and health.
+
 ## Commands
 
 <!-- fallow init prefilled these from package.json; confirm before relying on them -->
