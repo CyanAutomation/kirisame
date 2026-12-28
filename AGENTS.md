@@ -25,14 +25,14 @@ This file gives coding agents project-specific context. Keep it short and update
 
 ## Fallow
 
-- Install the locked dependencies with `npm ci` using the repository's CI Node version.
+- Install the locked dependencies with `npm ci --ignore-scripts` under Node `22.23.0`, matching CI. The package lock pins Fallow to `4.0.1`; use the local CLI only.
 - After staging JavaScript or TypeScript changes and before committing or pushing, run `npm run fallow:staged` from the repository root. This uses the installed lockfile version and gates only introduced findings. Fix or explain introduced findings and report the result in the PR; tooling errors mean the audit is unverified, not passed.
-- Before pushing or declaring a PR complete, set `TARGET_BRANCH` to the actual PR target branch (for example, `main`) and run `test -n "${TARGET_BRANCH:-}" && git fetch --no-tags origin "refs/heads/$TARGET_BRANCH" && base="$(git merge-base HEAD FETCH_HEAD)" && npm run fallow:audit -- --base "$base" --gate new-only` from the repository root. This must use the successfully fetched target branch; the staged check alone does not cover earlier commits in the branch. Report clean, warnings, introduced findings, or execution error honestly; fix or explain introduced findings and review warnings. If the target branch, merge base, or audit is unavailable, report unverified rather than a pass.
+- Before pushing or declaring a PR complete, set `TARGET_BRANCH` to the actual PR target, fetch that branch, resolve `target_sha="$(git rev-parse --verify FETCH_HEAD^{commit})"`, then resolve `base="$(bash scripts/resolve-fallow-merge-base.sh "$target_sha")"`. The helper requires exactly one full lowercase SHA and rejects ambiguous comparisons. Run `npm run fallow:audit -- --base "$base" --gate new-only`; report an unavailable target, merge base, or audit as unverified.
 - The separate PR audit is advisory, against the actual PR merge base. Do not broaden exclusions, suppress findings, or weaken tests to clear it. Check the existing architecture and runtime contracts before removing flagged code.
 
 - Use the staged audit above before committing AI-generated changes.
-- Use `fallow dead-code --format json --quiet`, `fallow dupes --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
-- Use `fallow list --entry-points --format json --quiet` and `fallow list --boundaries --format json --quiet` to inspect project shape.
+- Use `fallow dead-code --format json --quiet`, `fallow duplication --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
+- Use `fallow project info --entry-points --format json --quiet` and `fallow architecture --only-rules boundaries --format json --quiet` to inspect project shape.
 
 <!-- generated:task-matrix:start -->
 | When the agent is about to... | Run |
@@ -43,12 +43,12 @@ This file gives coding agents project-specific context. Keep it short and update
 | delete an "unused" dependency | `fallow dead-code --trace-dependency <name>` |
 | migrate a dependency | `fallow trace --dependency <name> --sites` (Counts each imported name, follows one hop through project wrappers, and counts each use that it cannot resolve.) |
 | commit or open a PR | `fallow audit --base <ref>` |
-| read a diff before approving it | `fallow review --base <ref> --brief` (orientation, never gates: deterministic and always exit 0, unlike the audit row) |
+| read a diff before approving it | `fallow audit --base <ref> --brief` (orientation, never gates: deterministic and always exit 0, unlike the audit row) |
 | prioritize refactoring | `fallow health --hotspots --targets` |
 | ask who owns code | `fallow health --ownership` |
 | check untested-but-reachable code | `fallow health --coverage-gaps` |
 | improve or check the tests of a change | `fallow mutation --plan --base <ref>` (The plan runs no code. Without `--plan`, the command runs the project tests against each mutant, so ask the user first.) |
-| consolidate duplication | `fallow dupes --trace dup:<fingerprint>` |
+| consolidate duplication | `fallow duplication --trace dup:<fingerprint>` |
 | find feature flags | `fallow flags` |
 | check which architecture rules apply to a file before changing it | `fallow guard <files>` |
 | check import cycles, boundaries and policy rules after changing code | `fallow architecture` |
@@ -84,12 +84,12 @@ For non-skill agents, treat the task map below as the local onboarding source: r
 | delete an "unused" dependency | `fallow dead-code --trace-dependency <name>` |
 | migrate a dependency | `fallow trace --dependency <name> --sites` (Counts each imported name, follows one hop through project wrappers, and counts each use that it cannot resolve.) |
 | commit or open a PR | `fallow audit --base <ref>` |
-| read a diff before approving it | `fallow review --base <ref> --brief` (orientation, never gates: deterministic and always exit 0, unlike the audit row) |
+| read a diff before approving it | `fallow audit --base <ref> --brief` (orientation, never gates: deterministic and always exit 0, unlike the audit row) |
 | prioritize refactoring | `fallow health --hotspots --targets` |
 | ask who owns code | `fallow health --ownership` |
 | check untested-but-reachable code | `fallow health --coverage-gaps` |
 | improve or check the tests of a change | `fallow mutation --plan --base <ref>` (The plan runs no code. Without `--plan`, the command runs the project tests against each mutant, so ask the user first.) |
-| consolidate duplication | `fallow dupes --trace dup:<fingerprint>` |
+| consolidate duplication | `fallow duplication --trace dup:<fingerprint>` |
 | find feature flags | `fallow flags` |
 | check which architecture rules apply to a file before changing it | `fallow guard <files>` |
 | check import cycles, boundaries and policy rules after changing code | `fallow architecture` |
