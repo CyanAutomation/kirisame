@@ -1,5 +1,7 @@
 # Kirisame
 
+[![CI](https://github.com/CyanAutomation/kirisame/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CyanAutomation/kirisame/actions/workflows/ci.yml)
+
 **Secure, centralised GitHub publishing for CyanAutomation.**
 
 Kirisame is a standalone, Cloudflare-native service designed to commit validated code changes, create repository branches, and open GitHub pull requests on behalf of trusted automation systems.
