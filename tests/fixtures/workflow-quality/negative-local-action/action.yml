@@ -1,0 +1,6 @@
+name: Unpinned local action fixture
+description: A local action with a deliberately unpinned external action.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4

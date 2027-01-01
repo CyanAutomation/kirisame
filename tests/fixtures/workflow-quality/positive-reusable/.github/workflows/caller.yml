@@ -1,0 +1,16 @@
+name: Workflow quality reusable caller fixture
+
+on:
+  pull_request:
+
+concurrency:
+  group: workflow-quality-reusable-caller-${{ github.ref }}
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate through the same-commit workflow
+    uses: $/.github/workflows/reusable.yml

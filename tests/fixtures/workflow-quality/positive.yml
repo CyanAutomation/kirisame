@@ -1,0 +1,19 @@
+name: Workflow quality positive fixture
+
+on:
+  pull_request:
+
+concurrency:
+  group: workflow-quality-positive-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate fixture
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Read-only command
+        run: printf 'valid workflow fixture\n'
