@@ -3,8 +3,13 @@ set -euo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 fixtures="$repo_root/tests/fixtures/workflow-quality"
-temp_dir="$(mktemp -d "$repo_root/.tmp-workflow-quality.XXXXXX")"
+temp_parent="${RUNNER_TEMP:-/tmp}"
+temp_dir="$(mktemp -d "$temp_parent/kirisame-workflow-quality.XXXXXX")"
 trap 'rm -rf "$temp_dir"' EXIT
+if [[ "$temp_dir" == "$repo_root/"* ]]; then
+  echo 'workflow-quality temporary fixtures must stay outside the repository' >&2
+  exit 2
+fi
 
 actionlint_bin="${ACTIONLINT:-actionlint}"
 zizmor_bin="${ZIZMOR:-zizmor}"
@@ -160,6 +165,16 @@ mapfile -t local_actions < <(
     \( -type d \( -name .git -o -name node_modules \) -o -path "$fixtures" \) -prune -o \
     -type f \( -name action.yml -o -name action.yaml \) -print | LC_ALL=C sort
 )
+for local_action in "${local_actions[@]}"; do
+  if [[ "$local_action" == "$temp_dir/"* ]]; then
+    echo "temporary fixture copy entered the repository local-action inventory: $local_action" >&2
+    exit 1
+  fi
+done
+printf 'Local-action inventory: %s repository action file(s).\n' "${#local_actions[@]}"
+if ((${#local_actions[@]} > 0)); then
+  printf '  %s\n' "${local_actions[@]}"
+fi
 
 echo 'Checking workflow syntax and action usage with actionlint.'
 "$actionlint_bin" "${workflow_files[@]}"
