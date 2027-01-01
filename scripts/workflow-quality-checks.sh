@@ -10,6 +10,8 @@ actionlint_bin="${ACTIONLINT:-actionlint}"
 zizmor_bin="${ZIZMOR:-zizmor}"
 command -v "$actionlint_bin" >/dev/null || { echo 'actionlint is required' >&2; exit 2; }
 command -v "$zizmor_bin" >/dev/null || { echo 'zizmor is required' >&2; exit 2; }
+positive_cases=0
+negative_cases=0
 
 positive_fixture="$fixtures/positive.yml"
 positive_reusable_root="$fixtures/positive-reusable"
@@ -30,6 +32,7 @@ if ! "$zizmor_bin" --offline --persona auditor --format plain --no-progress \
   echo 'zizmor rejected the positive fixture' >&2
   exit 1
 fi
+positive_cases=$((positive_cases + 1))
 
 if ! (cd "$positive_reusable_root" && "$actionlint_bin") \
   >"$temp_dir/actionlint-reusable-positive.log" 2>&1; then
@@ -44,6 +47,7 @@ if ! "$zizmor_bin" --offline --persona auditor --format plain --no-progress \
   echo 'zizmor rejected the reusable-workflow/local-action positive fixture' >&2
   exit 1
 fi
+positive_cases=$((positive_cases + 1))
 
 if "$actionlint_bin" "$actionlint_negative" >"$temp_dir/actionlint-negative.log" 2>&1; then
   echo 'actionlint missed the invalid runner fixture' >&2
@@ -54,6 +58,7 @@ if ! grep -Fq 'label "ubuntu-lates" is unknown' "$temp_dir/actionlint-negative.l
   echo 'actionlint failed without reporting the expected runner error' >&2
   exit 1
 fi
+negative_cases=$((negative_cases + 1))
 
 if "$zizmor_bin" --offline --persona auditor --format plain --no-progress \
   "$zizmor_negative" >"$temp_dir/zizmor-negative.log" 2>&1; then
@@ -65,6 +70,7 @@ if ! grep -Fq 'error[excessive-permissions]' "$temp_dir/zizmor-negative.log"; th
   echo 'zizmor failed without reporting the expected permissions error' >&2
   exit 1
 fi
+negative_cases=$((negative_cases + 1))
 
 if "$zizmor_bin" --offline --persona auditor --format plain --no-progress \
   "$zizmor_local_action_negative" >"$temp_dir/zizmor-local-action-negative.log" 2>&1; then
@@ -76,6 +82,29 @@ if ! grep -Fq 'error[unpinned-uses]' "$temp_dir/zizmor-local-action-negative.log
   echo 'zizmor failed without reporting the expected local-action pinning error' >&2
   exit 1
 fi
+negative_cases=$((negative_cases + 1))
+
+printf 'Fixture results: positive %s/2 clean; negative %s/3 detected (actionlint 1, zizmor 2).\n' \
+  "$positive_cases" "$negative_cases"
+
+validate_job="$(awk '
+  /^  validate:$/ { in_validate = 1 }
+  in_validate && /^  [[:alnum:]_-]+:$/ && $0 != "  validate:" { exit }
+  in_validate { print }
+' "$repo_root/.github/workflows/ci.yml")"
+if [[ -z "$validate_job" ]]; then
+  echo 'required CI job id validate was not found' >&2
+  exit 1
+fi
+if ! printf '%s\n' "$validate_job" | grep -Fqx '  validate:'; then
+  echo 'the required CI job id validate is not preserved' >&2
+  exit 1
+fi
+if printf '%s\n' "$validate_job" | grep -Eq '^    name:'; then
+  echo 'the required CI job validate must not override its check context with a display name' >&2
+  exit 1
+fi
+echo 'Required check context guard: validate job id preserved with no custom display name.'
 
 mapfile -t workflow_files < <(
   find "$repo_root/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) -print | LC_ALL=C sort
