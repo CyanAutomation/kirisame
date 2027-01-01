@@ -1,0 +1,8 @@
+name: Read-only local action fixture
+description: A clean composite action for workflow-quality checks.
+runs:
+  using: composite
+  steps:
+    - name: Read-only command
+      shell: bash
+      run: printf 'valid local action fixture\n'

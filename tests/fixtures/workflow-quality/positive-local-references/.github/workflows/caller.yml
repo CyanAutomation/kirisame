@@ -1,0 +1,16 @@
+name: Workflow quality local-reference caller fixture
+
+on:
+  pull_request:
+
+concurrency:
+  group: workflow-quality-local-reference-caller-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate through the same-commit workflow
+    uses: ./.github/workflows/reusable.yml

@@ -1,0 +1,14 @@
+name: Workflow quality actionlint negative fixture
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-lates
+    steps:
+      - name: Read-only command
+        run: printf 'invalid runner fixture\n'
