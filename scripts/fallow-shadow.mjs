@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const SHADOW_SCHEMA_VERSION = 1;
@@ -13,6 +14,7 @@ const SKIPPED_ANALYSES = new Set(['dead-code', 'architecture', 'duplication', 'h
 const SKIP_REASONS = new Set(['not-requested', 'off-by-config']);
 const REQUEST_STATUSES = new Set(['applied', 'not-applied']);
 const REQUEST_EFFECTS = new Set(['scope', 'artifact']);
+const REPORT_ARGUMENTS = new Set(['base', 'head', 'report', 'summary']);
 const COMPLEXITY_RULES = new Set([
   'high-cyclomatic-complexity',
   'high-cognitive-complexity',
@@ -441,6 +443,10 @@ function gateStatus(result, key) {
   return verifiedGateStatus(result, key);
 }
 
+function hasObservedGateResult(state) {
+  return GATE_STATUSES.has(state);
+}
+
 function verifiedGateStatus(result, key) {
   const outcome = result.report.gate_outcomes?.[key];
   if (!outcome || !GATE_STATUSES.has(outcome.status) || typeof outcome.enforced !== 'boolean') {
@@ -529,8 +535,8 @@ export function buildPilotReport({
   const auditRunsVerified = [current401, samePolicy430, guardrails430].every((result) => result?.state === 'verified')
     && reportResultApplicable(candidate430, scope);
   const overallVerified = auditRunsVerified
-    && guardrailWeakening.state !== 'unverified'
-    && baselineGrowth.state !== 'unverified';
+    && hasObservedGateResult(guardrailWeakening.state)
+    && (baselineGrowth.state === 'not-applicable' || hasObservedGateResult(baselineGrowth.state));
 
   return {
     kind: 'fallow-4.3-shadow-pilot',
@@ -751,18 +757,22 @@ function readChangedPaths(root, base, head) {
   return result.output.split(/\r?\n/).filter(Boolean);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const values = {};
   for (let i = 0; i < argv.length; i += 1) {
     const item = argv[i];
-    if (item === '--base' || item === '--head' || item === '--report' || item === '--summary') {
-      const key = item.slice(2);
-      values[key] = argv[i + 1];
-      i += 1;
-    } else {
-      throw new Error(`Unknown argument: ${item}`);
+    if (!item.startsWith('--') || !REPORT_ARGUMENTS.has(item.slice(2))) throw new Error(`Unknown argument: ${item}`);
+    const key = item.slice(2);
+    if (Object.hasOwn(values, key)) throw new Error(`Duplicate argument: ${item}`);
+    const value = argv[i + 1];
+    if (typeof value !== 'string' || value.trim() === '' || value.startsWith('--')) {
+      throw new Error(`Missing value for argument: ${item}`);
     }
+    values[key] = value;
+    i += 1;
   }
+  if (!values.base) throw new Error('Missing required argument: --base');
+  if (!values.head) throw new Error('Missing required argument: --head');
   return values;
 }
 
@@ -834,25 +844,24 @@ function baselineConfigState(baseConfig, headConfig) {
   return 'absent-at-base-and-head';
 }
 
-function runCandidateAudit(root, run, candidate, configPath, originalConfig) {
+export function runCandidateAudit(root, run, candidate) {
+  const configPath = join(root, `.fallow-shadow-candidate-${process.pid}-${randomUUID()}.jsonc`);
   try {
-    writeFileSync(configPath, `${JSON.stringify(candidate.config, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(configPath, `${JSON.stringify(candidate.config, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
     const testGate = candidate.config.audit.gateTestFiles ? '--gate-test-files' : '--no-gate-test-files';
-    return run(['src', '--production-health', '--only-analyses', 'health', '--worsened', 'error', testGate, '--report-only']);
+    return run(['src', '--production-health', '--only-analyses', 'health', '--worsened', 'error', testGate, '--report-only', '--config', configPath]);
   } finally {
-    writeFileSync(configPath, originalConfig, { mode: 0o600 });
+    rmSync(configPath, { force: true });
   }
 }
 
 function runAuditSet(root, args, changedPaths, baseConfig, config, candidate, toolchain) {
-  const configPath = join(root, '.fallowrc.jsonc');
-  const originalConfig = readFileSync(configPath, 'utf8');
   const run = auditRunner(root, args.base, args.head, toolchain.current);
   const current401 = run(toolchain.current);
   const samePolicy430 = run(toolchain.shadow);
   const sourceScope = productionScope(changedPaths);
   const candidate430 = sourceScope.productionTypeScriptFiles.length > 0
-    ? runCandidateAudit(root, (extra) => run(toolchain.shadow, extra), candidate, configPath, originalConfig)
+    ? runCandidateAudit(root, (extra) => run(toolchain.shadow, extra), candidate)
     : { state: 'not-applicable', reason: 'no-production-typescript-change' };
   const baselineState = baselineConfigState(baseConfig, config);
   const guardrailFlags = baselineState === 'configured' ? ['--fail-on-baseline-growth'] : [];

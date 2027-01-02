@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { buildPilotReport, samePolicyAuditArgs, validateAuditOutput } from './fallow-shadow.mjs';
+import { buildPilotReport, parseArgs, runCandidateAudit, samePolicyAuditArgs, validateAuditOutput } from './fallow-shadow.mjs';
 import { finalizePilotArtifact, machineResult } from './fallow-shadow-finalize.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -194,6 +194,55 @@ test('accepts only an exact, complete Fallow audit envelope', () => {
   } } })), {
     expectedVersion: '4.3.0', expectedBase: base, expectedHead: head, requiredGates: ['guardrail-weakening'],
   }).state, 'unverified', 'a skipped guardrail is not an observed pass');
+  const failedGate = validateAuditOutput(run(audit({ overrides: { gate_outcomes: {
+    'audit-verdict': { status: 'pass', enforced: true },
+    'guardrail-weakening': { status: 'failed', enforced: false },
+  } } })), {
+    expectedVersion: '4.3.0', expectedBase: base, expectedHead: head, requiredGates: ['guardrail-weakening'],
+  });
+  assert.equal(failedGate.state, 'unverified', 'an unknown failure label cannot count as an observed gate outcome');
+  const failedGateReport = buildPilotReport({
+    baseSha: base,
+    headSha: head,
+    changedPaths: ['src/worker.ts'],
+    current401: { state: 'verified', report: audit({ version: '4.0.1' }) },
+    samePolicy430: { state: 'verified', report: audit() },
+    candidate430: { state: 'not-applicable', reason: 'no-production-typescript-change' },
+    guardrails430: failedGate,
+    baselineGrowthNotApplicable: true,
+  });
+  assert.equal(failedGateReport.overall_state, 'unverified');
+  const invalidGateStatusReport = buildPilotReport({
+    baseSha: base,
+    headSha: head,
+    changedPaths: ['package-lock.json'],
+    current401: { state: 'verified', report: audit({ version: '4.0.1' }) },
+    samePolicy430: { state: 'verified', report: audit() },
+    candidate430: { state: 'not-applicable', reason: 'no-production-typescript-change' },
+    guardrails430: { state: 'verified', report: audit({ overrides: { gate_outcomes: {
+      'audit-verdict': { status: 'pass', enforced: true },
+      'guardrail-weakening': { status: 'failed', enforced: false },
+    } } }) },
+    baselineGrowthNotApplicable: true,
+  });
+  assert.equal(invalidGateStatusReport.overall_state, 'unverified');
+});
+
+test('parseArgs rejects missing, flag-shaped, and duplicate argument values before execution', () => {
+  assert.deepEqual(parseArgs(['--base', base, '--head', head, '--report', 'report.json']), {
+    base, head, report: 'report.json',
+  });
+  for (const argv of [
+    [],
+    ['--base'],
+    ['--base', '--head', head],
+    ['--base', base, '--head'],
+    ['--base', base, '--head', '--report', 'report.json'],
+    ['--base', base, '--base', head, '--head', head],
+    ['--base', base, '--head', head, '--report'],
+    ['--base', base, '--head', head, '--report', 'one.json', '--report', 'two.json'],
+    ['--base', base, '--head', head, '--summary', '--unknown'],
+  ]) assert.throws(() => parseArgs(argv), Error, JSON.stringify(argv));
 });
 
 test('records malformed output and runtime errors as failures, never clean reports', () => {
@@ -331,6 +380,23 @@ test('finalizer rewrites partial evidence and emits a bounded machine-readable r
   assert.ok(!line.includes(directory), 'hosted machine output does not expose artifact paths');
 });
 
+test('finalizer explains skipped fixtures as not run when pinned install fails', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'fallow-install-failure-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const artifact = join(directory, 'report.json');
+  const summary = join(directory, 'summary.md');
+  const result = spawnSync(process.execPath, [
+    join(repoRoot, 'scripts/fallow-shadow-finalize.mjs'), artifact, 'failure', 'skipped', 'skipped', summary,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const machine = JSON.parse(result.stdout.trim().slice('FALLOW_SHADOW_RESULT='.length));
+  assert.equal(machine.overall_state, 'unverified');
+  assert.deepEqual(machine.execution.outcomes, { install: 'failure', regression: 'skipped', report: 'skipped' });
+  const text = readFileSync(summary, 'utf8');
+  assert.match(text, /Regression fixtures: not run because pinned tool installation failed/);
+  assert.doesNotMatch(text, /fixtures did not pass/);
+});
+
 test('machine result projects a complete report without changing verdicts or enforcement', () => {
   const report = finalizePilotArtifact({
     kind: 'fallow-4.3-shadow-pilot',
@@ -454,6 +520,57 @@ test('real v4.3 audit separates clean, new, worsened, inherited, and test-only c
   assert.equal(JSON.parse(readFileSync(candidateConfig, 'utf8')).rules['high-crap-score'], 'error', 'candidate preserves existing rule severity');
   assert.equal(checkedCandidate.report.exit_code, 0, 'report-only candidate remains non-blocking while preserving the policy verdict in JSON');
   assert.ok(!checkedSame.report.health.findings.some((finding) => finding.details?.name === 'introduced' && finding.rule === 'high-cyclomatic-complexity'));
+});
+
+test('candidate audit uses a separate root-local config and preserves rule packs, attribution, and live config on failure', (t) => {
+  const config = {
+    minimumVersion: '4.3.0',
+    entry: ['src/index.ts'],
+    rulePacks: ['fallow-worker-rules.json'],
+    health: { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 30 },
+    audit: { worsened: 'error', gateTestFiles: false },
+    rules: { 'high-cyclomatic-complexity': 'error', 'high-cognitive-complexity': 'error', 'high-crap-score': 'error' },
+  };
+  const { root, base } = initFixture(t, {
+    'src/index.ts': 'export const ok = true;\n',
+    'fallow-worker-rules.json': readFileSync(join(repoRoot, 'fallow-worker-rules.json'), 'utf8'),
+  }, config);
+  const headSha = commitHead(root, { 'src/added.ts': switchCases('introduced', 16) });
+  const liveConfigPath = join(root, '.fallowrc.jsonc');
+  const liveConfig = readFileSync(liveConfigPath, 'utf8');
+  const candidate = {
+    config: {
+      ...config,
+      health: { ...config.health, maxCyclomatic: 15, maxCognitive: 12 },
+      audit: { ...config.audit, worsened: 'error' },
+    },
+  };
+  let candidatePath;
+  const checked = runCandidateAudit(root, (extra) => {
+    candidatePath = extra[extra.indexOf('--config') + 1];
+    assert.ok(candidatePath);
+    assert.notEqual(candidatePath, liveConfigPath);
+    assert.equal(dirname(candidatePath), root, 'relative rule-pack paths keep the project root');
+    assert.equal(readFileSync(liveConfigPath, 'utf8'), liveConfig, 'live config stays untouched while candidate runs');
+    assert.deepEqual(JSON.parse(readFileSync(candidatePath, 'utf8')).rulePacks, ['fallow-worker-rules.json']);
+    return validateAuditOutput(runAudit(root, base, extra), {
+      expectedVersion: '4.3.0', expectedBase: base, expectedHead: headSha,
+    });
+  }, candidate);
+  assert.equal(checked.state, 'verified', checked.reason);
+  assert.ok(checked.report.health.findings.some((finding) => finding.details?.name === 'introduced'
+    && finding.details?.attribution === 'introduced'), 'base attribution still works with --config');
+  assert.equal(readFileSync(liveConfigPath, 'utf8'), liveConfig);
+  assert.equal(existsSync(candidatePath), false, 'candidate config is cleaned after a completed run');
+
+  let failedCandidatePath;
+  assert.throws(() => runCandidateAudit(root, (extra) => {
+    failedCandidatePath = extra[extra.indexOf('--config') + 1];
+    assert.equal(readFileSync(liveConfigPath, 'utf8'), liveConfig);
+    throw new Error('fixture process failure');
+  }, candidate), /fixture process failure/);
+  assert.equal(readFileSync(liveConfigPath, 'utf8'), liveConfig, 'live config stays untouched on runner failure');
+  assert.equal(existsSync(failedCandidatePath), false, 'candidate config is cleaned after a runner failure');
 });
 
 test('real 4.0.1 and 4.3.0 audits keep a lockfile-only dependency change out of source complexity scope', (t) => {

@@ -120,7 +120,13 @@ export function machineResult(report) {
 }
 
 function summaryText(report) {
-  if (report.failure) return '## Fallow 4.3.0 shadow pilot — UNVERIFIED\n\nThe structured report is missing or malformed.\n';
+  if (report.failure) {
+    const { install, regression, report: reportStep } = report.execution.outcomes;
+    const fixtures = install === 'success'
+      ? `Regression fixture step: **${regression}**.`
+      : 'Regression fixtures: not run because pinned tool installation failed.';
+    return `## Fallow 4.3.0 shadow pilot — UNVERIFIED\n\nThe structured report is missing or malformed. Pinned tool installation: **${install}**. ${fixtures} Report step: **${reportStep}**.\n`;
+  }
   return `${renderPilotMarkdown(report)}\n`;
 }
 
