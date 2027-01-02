@@ -7,6 +7,7 @@
   "scripts": {
     "fallow:audit": "./node_modules/.bin/fallow audit",
     "fallow:staged": "npm run fallow:audit -- --staged --gate new-only",
+    "fallow:shadow:test": "node --test scripts/fallow-shadow.test.mjs",
     "generate:contracts": "node scripts/generate-contract-validators.mjs",
     "pretest:contracts": "npm run generate:contracts",
     "test:contracts": "node --import tsx --test tests/contracts/contract.test.mjs",
