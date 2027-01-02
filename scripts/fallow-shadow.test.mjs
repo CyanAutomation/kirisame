@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { buildPilotReport, samePolicyAuditArgs, validateAuditOutput } from './fallow-shadow.mjs';
-import { finalizePilotArtifact } from './fallow-shadow-finalize.mjs';
+import { finalizePilotArtifact, machineResult } from './fallow-shadow-finalize.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fallow430 = join(repoRoot, 'tools/fallow-shadow/node_modules/.bin/fallow');
@@ -329,6 +329,50 @@ test('finalizer rewrites partial evidence and emits a bounded machine-readable r
   assert.equal(finalized.overall_state, 'unverified');
   assert.match(readFileSync(summary, 'utf8'), /UNVERIFIED/);
   assert.ok(!line.includes(directory), 'hosted machine output does not expose artifact paths');
+});
+
+test('machine result projects a complete report without changing verdicts or enforcement', () => {
+  const report = finalizePilotArtifact({
+    kind: 'fallow-4.3-shadow-pilot',
+    schema_version: 1,
+    overall_state: 'observed',
+    base_sha: base,
+    head_sha: head,
+    runs: {
+      current401: { state: 'verified', verdict: 'fail' },
+      samePolicy430: { state: 'verified', verdict: 'fail' },
+      candidate430: { state: 'not-applicable' },
+      guardrails430: { state: 'verified', verdict: 'fail' },
+    },
+    candidate: { state: 'not-applicable', would_block: [] },
+    guardrails: {
+      weakening: { state: 'pass', enforced: true },
+      baselineGrowth: { state: 'not-applicable' },
+    },
+    regressionFixtures: { state: 'success' },
+  }, { install: 'success', regression: 'success', report: 'success' });
+
+  assert.deepEqual(machineResult(report), {
+    kind: 'fallow-4.3-shadow-pilot',
+    schema_version: 1,
+    overall_state: 'observed',
+    base_sha: base,
+    head_sha: head,
+    audit: {
+      current401: { state: 'verified', verdict: 'fail' },
+      samePolicy430: { state: 'verified', verdict: 'fail' },
+      candidate430: { state: 'not-applicable', verdict: null },
+      guardrails430: { state: 'verified', verdict: 'fail' },
+    },
+    candidate_state: 'not-applicable',
+    candidate_would_block: 0,
+    guardrails: {
+      weakening: 'pass', weakening_enforced: true,
+      baseline_growth: 'not-applicable', baseline_growth_enforced: null,
+    },
+    execution: { state: 'complete', outcomes: { install: 'success', regression: 'success', report: 'success' } },
+    regression_fixtures: 'success',
+  });
 });
 
 test('same-policy runner keeps the advisory workflow audit flags', () => {

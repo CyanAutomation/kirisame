@@ -73,46 +73,54 @@ function validateAuditEnvelope(report, run) {
   return null;
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isGateOutcome(value, statuses) {
+  return isRecord(value) && statuses.has(value.status) && typeof value.enforced === 'boolean';
+}
+
+function validateGateOutcomes(gates, requiredGates, run) {
+  if (!isRecord(gates)) return failure('unverified', 'missing-or-malformed-gate-outcomes', run.diagnostics);
+  const allOutcomesValid = Object.entries(gates).every(([name, value]) => name.length > 0 && isGateOutcome(value, ALL_GATE_STATUSES));
+  if (!allOutcomesValid) return failure('unverified', 'unknown-or-malformed-gate-outcome', run.diagnostics);
+  const requiredOutcomesValid = requiredGates.every((name) => isGateOutcome(gates[name], GATE_STATUSES));
+  return requiredOutcomesValid ? null : failure('unverified', 'missing-or-malformed-required-gate-outcome', run.diagnostics);
+}
+
+function isSkippedAnalysis(value) {
+  return isRecord(value) && SKIPPED_ANALYSES.has(value.analysis) && SKIP_REASONS.has(value.reason);
+}
+
+function validateSkippedAnalyses(skipped, run) {
+  if (skipped === undefined) return null;
+  if (!Array.isArray(skipped)) return failure('unverified', 'malformed-skipped-analyses', run.diagnostics);
+  if (!skipped.every(isSkippedAnalysis)) return failure('unverified', 'unknown-or-malformed-skipped-analysis', run.diagnostics);
+  return skipped.some((item) => item.analysis === 'health')
+    ? failure('unverified', 'health-analysis-skipped', run.diagnostics)
+    : null;
+}
+
+function isRequestOutcome(value) {
+  return isRecord(value) && REQUEST_STATUSES.has(value.status) && REQUEST_EFFECTS.has(value.affects);
+}
+
+function validateRequestOutcomes(outcomes, run) {
+  if (outcomes === undefined) return null;
+  if (!isRecord(outcomes)) return failure('unverified', 'malformed-request-outcomes', run.diagnostics);
+  const values = Object.values(outcomes);
+  if (!values.every(isRequestOutcome)) return failure('unverified', 'unknown-or-malformed-request-outcome', run.diagnostics);
+  return values.some((item) => item.status === 'not-applied' && item.affects === 'scope')
+    ? failure('unverified', 'requested-analysis-scope-not-applied', run.diagnostics)
+    : null;
+}
+
 function validateAuditContract(report, run, requiredGates = []) {
   if (!AUDIT_VERDICTS.has(report.verdict)) return failure('unverified', 'unknown-or-missing-audit-verdict', run.diagnostics);
-  const gates = report.gate_outcomes;
-  if (!gates || typeof gates !== 'object' || Array.isArray(gates)) return failure('unverified', 'missing-or-malformed-gate-outcomes', run.diagnostics);
-  for (const [name, gate] of Object.entries(gates)) {
-    if (!name || !gate || typeof gate !== 'object' || Array.isArray(gate)
-      || !ALL_GATE_STATUSES.has(gate.status) || typeof gate.enforced !== 'boolean') {
-      return failure('unverified', 'unknown-or-malformed-gate-outcome', run.diagnostics);
-    }
-  }
-  for (const key of ['audit-verdict', ...requiredGates]) {
-    const gate = gates[key];
-    if (!gate || typeof gate !== 'object' || Array.isArray(gate)) return failure('unverified', `missing-or-malformed-${key}-outcome`, run.diagnostics);
-    if (!GATE_STATUSES.has(gate.status) || typeof gate.enforced !== 'boolean') {
-      return failure('unverified', `unknown-or-malformed-${key}-outcome`, run.diagnostics);
-    }
-  }
-  if (report.skipped !== undefined) {
-    if (!Array.isArray(report.skipped)) return failure('unverified', 'malformed-skipped-analyses', run.diagnostics);
-    for (const item of report.skipped) {
-      if (!item || !SKIPPED_ANALYSES.has(item.analysis) || !SKIP_REASONS.has(item.reason)) {
-        return failure('unverified', 'unknown-or-malformed-skipped-analysis', run.diagnostics);
-      }
-    }
-    if (report.skipped.some((item) => item.analysis === 'health')) return failure('unverified', 'health-analysis-skipped', run.diagnostics);
-  }
-  if (report.request_outcomes !== undefined) {
-    if (!report.request_outcomes || typeof report.request_outcomes !== 'object' || Array.isArray(report.request_outcomes)) {
-      return failure('unverified', 'malformed-request-outcomes', run.diagnostics);
-    }
-    for (const outcome of Object.values(report.request_outcomes)) {
-      if (!outcome || !REQUEST_STATUSES.has(outcome.status) || !REQUEST_EFFECTS.has(outcome.affects)) {
-        return failure('unverified', 'unknown-or-malformed-request-outcome', run.diagnostics);
-      }
-      if (outcome.status === 'not-applied' && outcome.affects === 'scope') {
-        return failure('unverified', 'requested-analysis-scope-not-applied', run.diagnostics);
-      }
-    }
-  }
-  return null;
+  return validateGateOutcomes(report.gate_outcomes, ['audit-verdict', ...requiredGates], run)
+    ?? validateSkippedAnalyses(report.skipped, run)
+    ?? validateRequestOutcomes(report.request_outcomes, run);
 }
 
 function parseAuditResult(run) {

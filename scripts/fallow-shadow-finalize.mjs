@@ -2,28 +2,85 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { renderPilotMarkdown } from './fallow-shadow.mjs';
 
 const STATES = new Set(['success', 'failure', 'skipped', 'cancelled']);
+const RUN_KEYS = ['current401', 'samePolicy430', 'candidate430', 'guardrails430'];
 
 function outcome(value) {
   return STATES.has(value) ? value : 'unknown';
 }
 
-export function finalizePilotArtifact(input, outcomes) {
-  const report = input && typeof input === 'object' && !Array.isArray(input)
-    ? structuredClone(input)
-    : { kind: 'fallow-4.3-shadow-pilot', schema_version: 1, overall_state: 'unverified', failure: 'report-artifact-missing-or-malformed' };
-  const execution = Object.fromEntries(['install', 'regression', 'report'].map((key) => [key, outcome(outcomes?.[key])]));
-  const failed = Object.values(execution).some((value) => value !== 'success');
-  const validShape = report.kind === 'fallow-4.3-shadow-pilot'
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isRun(value) {
+  return isRecord(value) && typeof value.state === 'string';
+}
+
+function hasRuns(value) {
+  return isRecord(value) && RUN_KEYS.every((key) => isRun(value[key]));
+}
+
+function isCandidate(value) {
+  return isRecord(value) && typeof value.state === 'string' && Array.isArray(value.would_block);
+}
+
+function isGate(value) {
+  return isRecord(value) && typeof value.state === 'string';
+}
+
+function hasPilotIdentity(report) {
+  return isRecord(report)
+    && report.kind === 'fallow-4.3-shadow-pilot'
     && report.schema_version === 1
-    && ['observed', 'unverified'].includes(report.overall_state)
-    && report.runs && report.candidate && report.guardrails;
-  if (!validShape) {
-    report.kind = 'fallow-4.3-shadow-pilot';
-    report.schema_version = 1;
-    report.overall_state = 'unverified';
-    report.failure = 'report-artifact-missing-or-malformed';
-  }
+    && ['observed', 'unverified'].includes(report.overall_state);
+}
+
+function hasPilotContent(report) {
+  return hasRuns(report.runs)
+    && isCandidate(report.candidate)
+    && hasGuardrails(report.guardrails)
+    && isRecord(report.regressionFixtures);
+}
+
+function hasGuardrails(value) {
+  return isRecord(value) && isGate(value.weakening) && isGate(value.baselineGrowth);
+}
+
+function isPilotShape(report) {
+  return hasPilotIdentity(report) && hasPilotContent(report);
+}
+
+function fallbackReport(input) {
+  const exactSha = (key) => (isRecord(input) && typeof input[key] === 'string' ? input[key] : null);
+  const run = () => ({ state: 'unverified', verdict: null });
+  return {
+    kind: 'fallow-4.3-shadow-pilot',
+    schema_version: 1,
+    overall_state: 'unverified',
+    failure: 'report-artifact-missing-or-malformed',
+    base_sha: exactSha('base_sha'),
+    head_sha: exactSha('head_sha'),
+    runs: { current401: run(), samePolicy430: run(), candidate430: run(), guardrails430: run() },
+    candidate: { state: 'unverified', would_block: [] },
+    guardrails: {
+      weakening: { state: 'unverified', enforced: null },
+      baselineGrowth: { state: 'unverified', enforced: null },
+    },
+    regressionFixtures: { state: 'unknown' },
+  };
+}
+
+export function finalizePilotArtifact(input, outcomes) {
+  const report = isPilotShape(input) ? structuredClone(input) : fallbackReport(input);
+  const execution = {
+    install: outcome(outcomes?.install),
+    regression: outcome(outcomes?.regression),
+    report: outcome(outcomes?.report),
+  };
+  const failed = execution.install !== 'success' || execution.regression !== 'success' || execution.report !== 'success';
   if (failed) report.overall_state = 'unverified';
+  report.guardrails.weakening.enforced ??= null;
+  report.guardrails.baselineGrowth.enforced ??= null;
   report.execution = {
     state: failed || report.overall_state !== 'observed' ? 'unverified' : 'complete',
     ...(failed ? { reason: 'workflow-step-failed' } : {}),
@@ -32,28 +89,39 @@ export function finalizePilotArtifact(input, outcomes) {
   return report;
 }
 
-function machineResult(report) {
+function machineRun(run) {
+  return { state: run.state, verdict: run.verdict ?? null };
+}
+
+export function machineResult(report) {
   return {
     kind: report.kind,
     schema_version: report.schema_version,
     overall_state: report.overall_state,
     base_sha: report.base_sha ?? null,
     head_sha: report.head_sha ?? null,
-    audit: Object.fromEntries(['current401', 'samePolicy430', 'candidate430', 'guardrails430'].map((key) => [
-      key,
-      { state: report.runs?.[key]?.state ?? 'unverified', verdict: report.runs?.[key]?.verdict ?? null },
-    ])),
-    candidate_state: report.candidate?.state ?? 'unverified',
-    candidate_would_block: report.candidate?.would_block?.length ?? null,
+    audit: {
+      current401: machineRun(report.runs.current401),
+      samePolicy430: machineRun(report.runs.samePolicy430),
+      candidate430: machineRun(report.runs.candidate430),
+      guardrails430: machineRun(report.runs.guardrails430),
+    },
+    candidate_state: report.candidate.state,
+    candidate_would_block: report.candidate.would_block.length,
     guardrails: {
-      weakening: report.guardrails?.weakening?.state ?? 'unverified',
-      weakening_enforced: report.guardrails?.weakening?.enforced ?? null,
-      baseline_growth: report.guardrails?.baselineGrowth?.state ?? 'unverified',
-      baseline_growth_enforced: report.guardrails?.baselineGrowth?.enforced ?? null,
+      weakening: report.guardrails.weakening.state,
+      weakening_enforced: report.guardrails.weakening.enforced,
+      baseline_growth: report.guardrails.baselineGrowth.state,
+      baseline_growth_enforced: report.guardrails.baselineGrowth.enforced,
     },
     execution: report.execution,
-    regression_fixtures: report.regressionFixtures?.state ?? 'unknown',
+    regression_fixtures: report.regressionFixtures.state,
   };
+}
+
+function summaryText(report) {
+  if (report.failure) return '## Fallow 4.3.0 shadow pilot — UNVERIFIED\n\nThe structured report is missing or malformed.\n';
+  return `${renderPilotMarkdown(report)}\n`;
 }
 
 export function finalizeFile(path, outcomes, summaryPath) {
@@ -67,10 +135,7 @@ export function finalizeFile(path, outcomes, summaryPath) {
   writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
   if (summaryPath) {
     try {
-      const markdown = report.runs && report.candidate && report.guardrails
-        ? renderPilotMarkdown(report)
-        : '## Fallow 4.3.0 shadow pilot — UNVERIFIED\n\nThe structured report is missing or malformed.\n';
-      writeFileSync(summaryPath, `${markdown}\n`, { mode: 0o600 });
+      writeFileSync(summaryPath, summaryText(report), { mode: 0o600 });
     } catch {
       report.overall_state = 'unverified';
       report.execution.state = 'unverified';
