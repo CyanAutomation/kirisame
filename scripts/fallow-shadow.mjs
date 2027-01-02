@@ -6,6 +6,13 @@ export const SHADOW_SCHEMA_VERSION = 1;
 export const CURRENT_FALLOW_VERSION = '4.0.1';
 export const SHADOW_FALLOW_VERSION = '4.3.0';
 
+const AUDIT_VERDICTS = new Set(['pass', 'warn', 'fail']);
+const GATE_STATUSES = new Set(['pass', 'warn', 'fail']);
+const ALL_GATE_STATUSES = new Set([...GATE_STATUSES, 'skipped']);
+const SKIPPED_ANALYSES = new Set(['dead-code', 'architecture', 'duplication', 'health']);
+const SKIP_REASONS = new Set(['not-requested', 'off-by-config']);
+const REQUEST_STATUSES = new Set(['applied', 'not-applied']);
+const REQUEST_EFFECTS = new Set(['scope', 'artifact']);
 const COMPLEXITY_RULES = new Set([
   'high-cyclomatic-complexity',
   'high-cognitive-complexity',
@@ -66,6 +73,48 @@ function validateAuditEnvelope(report, run) {
   return null;
 }
 
+function validateAuditContract(report, run, requiredGates = []) {
+  if (!AUDIT_VERDICTS.has(report.verdict)) return failure('unverified', 'unknown-or-missing-audit-verdict', run.diagnostics);
+  const gates = report.gate_outcomes;
+  if (!gates || typeof gates !== 'object' || Array.isArray(gates)) return failure('unverified', 'missing-or-malformed-gate-outcomes', run.diagnostics);
+  for (const [name, gate] of Object.entries(gates)) {
+    if (!name || !gate || typeof gate !== 'object' || Array.isArray(gate)
+      || !ALL_GATE_STATUSES.has(gate.status) || typeof gate.enforced !== 'boolean') {
+      return failure('unverified', 'unknown-or-malformed-gate-outcome', run.diagnostics);
+    }
+  }
+  for (const key of ['audit-verdict', ...requiredGates]) {
+    const gate = gates[key];
+    if (!gate || typeof gate !== 'object' || Array.isArray(gate)) return failure('unverified', `missing-or-malformed-${key}-outcome`, run.diagnostics);
+    if (!GATE_STATUSES.has(gate.status) || typeof gate.enforced !== 'boolean') {
+      return failure('unverified', `unknown-or-malformed-${key}-outcome`, run.diagnostics);
+    }
+  }
+  if (report.skipped !== undefined) {
+    if (!Array.isArray(report.skipped)) return failure('unverified', 'malformed-skipped-analyses', run.diagnostics);
+    for (const item of report.skipped) {
+      if (!item || !SKIPPED_ANALYSES.has(item.analysis) || !SKIP_REASONS.has(item.reason)) {
+        return failure('unverified', 'unknown-or-malformed-skipped-analysis', run.diagnostics);
+      }
+    }
+    if (report.skipped.some((item) => item.analysis === 'health')) return failure('unverified', 'health-analysis-skipped', run.diagnostics);
+  }
+  if (report.request_outcomes !== undefined) {
+    if (!report.request_outcomes || typeof report.request_outcomes !== 'object' || Array.isArray(report.request_outcomes)) {
+      return failure('unverified', 'malformed-request-outcomes', run.diagnostics);
+    }
+    for (const outcome of Object.values(report.request_outcomes)) {
+      if (!outcome || !REQUEST_STATUSES.has(outcome.status) || !REQUEST_EFFECTS.has(outcome.affects)) {
+        return failure('unverified', 'unknown-or-malformed-request-outcome', run.diagnostics);
+      }
+      if (outcome.status === 'not-applied' && outcome.affects === 'scope') {
+        return failure('unverified', 'requested-analysis-scope-not-applied', run.diagnostics);
+      }
+    }
+  }
+  return null;
+}
+
 function parseAuditResult(run) {
   if (!run || typeof run !== 'object') return failure('failed', 'missing-cli-result');
   if (!Number.isInteger(run.status)) return failure('failed', 'missing-process-status', run.diagnostics);
@@ -118,6 +167,10 @@ function validateWorkspaceDiagnostics(report, run) {
   const degradedKinds = new Set([
     'source-parse-degraded',
     'source-nesting-too-deep',
+    'source-read-failure',
+    'skipped-large-file',
+    'skipped-minified-file',
+    'skipped-source-dotdir',
     'entry-pattern-unmatched',
     'support-entry-pattern-unmatched',
     'dynamically-loaded-pattern-unmatched',
@@ -126,7 +179,13 @@ function validateWorkspaceDiagnostics(report, run) {
     'coverage-input-skipped',
     'coverage-path-mismatch',
   ]);
-  const degraded = (report.workspace_diagnostics ?? []).find((item) => degradedKinds.has(item?.kind));
+  if (report.workspace_diagnostics !== undefined && !Array.isArray(report.workspace_diagnostics)) {
+    return failure('unverified', 'malformed-workspace-diagnostics', run.diagnostics);
+  }
+  if ((report.workspace_diagnostics ?? []).some((item) => !item || typeof item.kind !== 'string')) {
+    return failure('unverified', 'unknown-or-malformed-workspace-diagnostic', run.diagnostics);
+  }
+  const degraded = (report.workspace_diagnostics ?? []).find((item) => degradedKinds.has(item.kind));
   if (degraded) return failure('unverified', `degraded-${degraded.kind}`, run.diagnostics);
   return null;
 }
@@ -151,6 +210,8 @@ export function validateAuditOutput(run, expected) {
   const { report } = parsed;
   const identityError = validateReportIdentity(report, run, expected);
   if (identityError) return identityError;
+  const contractError = validateAuditContract(report, run, expected.requiredGates ?? []);
+  if (contractError) return contractError;
   const scopeError = validateReportScope(report, run);
   if (scopeError) return scopeError;
   const processError = validateProcessStatus(report, run);
@@ -192,36 +253,8 @@ function findingAttribution(finding) {
   return 'unclassified';
 }
 
-function findingKey(value) {
-  return [value.finding_id, value.rule, locationPath(value), functionName(value), value.location?.line ?? value.details?.line].join('|');
-}
-
-function appendFinding(value, result, seen) {
-  if (typeof value.rule !== 'string' || (!value.location && !value.details)) return false;
-  const key = findingKey(value);
-  if (!seen.has(key)) {
-    result.push(value);
-    seen.add(key);
-  }
-  return true;
-}
-
-function visitFindingTree(value, result, seen) {
-  if (!value || typeof value !== 'object') return;
-  if (Array.isArray(value)) {
-    value.forEach((child) => visitFindingTree(child, result, seen));
-    return;
-  }
-  if (appendFinding(value, result, seen)) return;
-  Object.entries(value).forEach(([key, child]) => {
-    if (key !== '_meta') visitFindingTree(child, result, seen);
-  });
-}
-
 function reportFindings(report) {
-  const result = [];
-  visitFindingTree(report, result, new Set());
-  return result;
+  return report.health.findings;
 }
 
 function isTestFinding(path, details) {
@@ -382,6 +415,10 @@ function verifiedRunSummary(result) {
     exitCode: report.exit_code,
     findingCount: findings.length,
     healthFindingCount: report.health.findings.length,
+    gates: Object.fromEntries(Object.entries(report.gate_outcomes).map(([name, outcome]) => [name, {
+      status: outcome.status,
+      enforced: outcome.enforced,
+    }])),
     skipped: report.skipped ?? [],
     workspaceDiagnosticKinds: (report.workspace_diagnostics ?? []).map((item) => item.kind).filter(Boolean),
   };
@@ -398,7 +435,9 @@ function gateStatus(result, key) {
 
 function verifiedGateStatus(result, key) {
   const outcome = result.report.gate_outcomes?.[key];
-  if (!outcome) return { state: 'unverified', reason: `missing-${key}-outcome` };
+  if (!outcome || !GATE_STATUSES.has(outcome.status) || typeof outcome.enforced !== 'boolean') {
+    return { state: 'unverified', reason: `missing-or-malformed-${key}-outcome` };
+  }
   return {
     state: outcome.status ?? 'unverified',
     enforced: outcome.enforced ?? false,
@@ -460,6 +499,7 @@ export function buildPilotReport({
   thresholds = { maxCyclomatic: 15, maxCognitive: 12, maxCrap: 30, worsened: 'error' },
   measuredCrapComparable = false,
   baselineGrowthNotApplicable = false,
+  baselineConfigState,
 }) {
   const scope = productionScope(changedPaths);
   const policyFindings = normalizedFindings(samePolicy430);
@@ -471,14 +511,18 @@ export function buildPilotReport({
   const alreadyBlocking = candidateFindings.filter((item) => item.disposition === 'already-blocking-under-existing-policy');
   const state = candidateState(candidate430, candidateBlocking, alreadyBlocking);
   const guardrailWeakening = gateStatus(guardrails430, 'guardrail-weakening');
-  const baselineGrowth = baselineGrowthNotApplicable
-    ? { state: 'not-applicable', reason: 'no-configured-baseline' }
-    : gateStatus(guardrails430, 'baseline-growth');
+  const baselineState = baselineConfigState
+    ?? (baselineGrowthNotApplicable ? 'absent-at-base-and-head' : 'configured-at-head');
+  const baselineGrowth = baselineState === 'absent-at-base-and-head'
+    ? { state: 'not-applicable', reason: 'no-baseline-configured-at-base-or-head' }
+    : baselineState === 'removed-or-disabled-at-head'
+      ? { state: 'unverified', reason: 'baseline-removed-or-disabled-at-head' }
+      : gateStatus(guardrails430, 'baseline-growth');
   const auditRunsVerified = [current401, samePolicy430, guardrails430].every((result) => result?.state === 'verified')
     && reportResultApplicable(candidate430, scope);
   const overallVerified = auditRunsVerified
     && guardrailWeakening.state !== 'unverified'
-    && (baselineGrowth.state === 'not-applicable' || baselineGrowth.state !== 'unverified');
+    && baselineGrowth.state !== 'unverified';
 
   return {
     kind: 'fallow-4.3-shadow-pilot',
@@ -519,7 +563,8 @@ export function buildPilotReport({
     guardrails: {
       weakening: guardrailWeakening,
       baselineGrowth,
-      note: 'Native Fallow guardrail outcomes are reported separately from findings and from the 4.0.1/4.3.0 audit verdicts.',
+      baselineConfigState: baselineState,
+      note: 'Native Fallow guardrail outcomes are separate from findings and audit verdicts. The v4.3 native weakening guardrail did not flag removal of a baseline config entry in the regression fixture; base/head config comparison marks that case unverified.',
     },
   };
 }
@@ -617,7 +662,8 @@ function guardrailMarkdown(report) {
     '',
     gateLine('Weakening', report.guardrails.weakening),
     gateLine('Baseline growth', report.guardrails.baselineGrowth),
-    '- The Fallow guardrails can identify the weakening kinds named in their v4.3.0 schema; they do not prove policy intent beyond those implemented checks. Their outcomes remain separate from the existing required check.',
+    `- Baseline config at base/head: **${report.guardrails.baselineConfigState}**. Removing or disabling a baseline from the head is unverified; Fallow 4.3.0 did not flag that removal in the regression fixture.`,
+    '- Native guardrail outcomes remain separate from the existing required check.',
   ];
   return lines.join('\n');
 }
@@ -745,15 +791,39 @@ function pinnedToolchain(root) {
 }
 
 function auditRunner(root, base, head, currentBinary) {
-  const standardArgs = ['audit', '--base', base, '--gate', 'new-only', '--format', 'json', '--quiet'];
-  return (binary, extra = []) => validateAuditOutput(
+  const standardArgs = samePolicyAuditArgs(base);
+  return (binary, extra = [], requiredGates = []) => validateAuditOutput(
     runProcess(binary, [...standardArgs, ...extra], root),
-    { expectedVersion: binary === currentBinary ? CURRENT_FALLOW_VERSION : SHADOW_FALLOW_VERSION, expectedBase: base, expectedHead: head },
+    { expectedVersion: binary === currentBinary ? CURRENT_FALLOW_VERSION : SHADOW_FALLOW_VERSION, expectedBase: base, expectedHead: head, requiredGates },
   );
 }
 
+export function samePolicyAuditArgs(base) {
+  return ['audit', '--base', base, '--gate', 'new-only', '--format', 'json', '--quiet'];
+}
+
 function hasConfiguredBaseline(config) {
-  return Object.values(config.baselines ?? {}).some((value) => typeof value === 'string' && value.length > 0);
+  const baselines = config.baselines;
+  return Boolean(baselines && typeof baselines === 'object' && !Array.isArray(baselines)
+    && Object.values(baselines).some((value) => typeof value === 'string' && value.trim().length > 0));
+}
+
+function readBaseProjectConfig(root, base) {
+  const result = runProcess('git', ['show', `${base}:.fallowrc.jsonc`], root);
+  if (result.status !== 0) throw new Error('Cannot read the base Fallow config for baseline comparison.');
+  try {
+    return JSON.parse(result.output);
+  } catch {
+    throw new Error('The base Fallow config is not valid JSON for baseline comparison.');
+  }
+}
+
+function baselineConfigState(baseConfig, headConfig) {
+  const inBase = hasConfiguredBaseline(baseConfig);
+  const inHead = hasConfiguredBaseline(headConfig);
+  if (inBase && !inHead) return 'removed-or-disabled-at-head';
+  if (inBase || inHead) return 'configured';
+  return 'absent-at-base-and-head';
 }
 
 function runCandidateAudit(root, run, candidate, configPath, originalConfig) {
@@ -766,7 +836,7 @@ function runCandidateAudit(root, run, candidate, configPath, originalConfig) {
   }
 }
 
-function runAuditSet(root, args, changedPaths, config, candidate, toolchain) {
+function runAuditSet(root, args, changedPaths, baseConfig, config, candidate, toolchain) {
   const configPath = join(root, '.fallowrc.jsonc');
   const originalConfig = readFileSync(configPath, 'utf8');
   const run = auditRunner(root, args.base, args.head, toolchain.current);
@@ -776,9 +846,12 @@ function runAuditSet(root, args, changedPaths, config, candidate, toolchain) {
   const candidate430 = sourceScope.productionTypeScriptFiles.length > 0
     ? runCandidateAudit(root, (extra) => run(toolchain.shadow, extra), candidate, configPath, originalConfig)
     : { state: 'not-applicable', reason: 'no-production-typescript-change' };
-  const guardrailFlags = hasConfiguredBaseline(config) ? ['--fail-on-baseline-growth'] : [];
-  const guardrails430 = run(toolchain.shadow, ['--root', root, '--fail-on-weakening=all', ...guardrailFlags]);
-  return { current401, samePolicy430, candidate430, guardrails430 };
+  const baselineState = baselineConfigState(baseConfig, config);
+  const guardrailFlags = baselineState === 'configured' ? ['--fail-on-baseline-growth'] : [];
+  const guardrails430 = run(toolchain.shadow, ['--root', root, '--fail-on-weakening=all', ...guardrailFlags], [
+    'guardrail-weakening', ...(guardrailFlags.length ? ['baseline-growth'] : []),
+  ]);
+  return { current401, samePolicy430, candidate430, guardrails430, baselineState };
 }
 
 function regressionStatus() {
@@ -797,15 +870,16 @@ function runPilot(args, root) {
   const changedPaths = readChangedPaths(root, args.base, args.head);
   const toolchain = pinnedToolchain(root);
   const config = parseProjectConfig(root);
+  const baseConfig = readBaseProjectConfig(root, args.base);
   const candidate = candidateConfig(config);
-  const results = runAuditSet(root, args, changedPaths, config, candidate, toolchain);
+  const results = runAuditSet(root, args, changedPaths, baseConfig, config, candidate, toolchain);
   const report = buildPilotReport({
     baseSha: args.base,
     headSha: args.head,
     changedPaths,
     ...results,
     thresholds: candidate.thresholds,
-    baselineGrowthNotApplicable: !hasConfiguredBaseline(config),
+    baselineConfigState: results.baselineState,
   });
   report.toolchain = { current: toolchain.versions.current, shadow: toolchain.versions.shadow };
   report.replay = { exactHeadVerified: true, diffMethod: 'git diff base...head' };

@@ -6,7 +6,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { buildPilotReport, validateAuditOutput } from './fallow-shadow.mjs';
+import { buildPilotReport, samePolicyAuditArgs, validateAuditOutput } from './fallow-shadow.mjs';
+import { finalizePilotArtifact } from './fallow-shadow-finalize.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fallow430 = join(repoRoot, 'tools/fallow-shadow/node_modules/.bin/fallow');
@@ -151,9 +152,26 @@ test('accepts only an exact, complete Fallow audit envelope', () => {
     ['wrong schema', audit({ overrides: { schema_version: 2 } }), {}],
     ['wrong base', audit({ overrides: { base_ref: 'c'.repeat(40) } }), {}],
     ['wrong head', audit({ overrides: { head_sha: 'd'.repeat(40) } }), {}],
+    ['unknown verdict', audit({ overrides: { verdict: 'unknown' } }), {}],
+    ['missing verdict', audit({ overrides: { verdict: undefined } }), {}],
+    ['missing verdict gate', audit({ overrides: { gate_outcomes: undefined } }), {}],
+    ['unknown verdict gate status', audit({ overrides: { gate_outcomes: { 'audit-verdict': { status: 'unknown', enforced: true } } } }), {}],
+    ['skipped verdict gate', audit({ overrides: { gate_outcomes: { 'audit-verdict': { status: 'skipped', enforced: false } } } }), {}],
+    ['malformed verdict gate enforcement', audit({ overrides: { gate_outcomes: { 'audit-verdict': { status: 'pass', enforced: 'false' } } } }), {}],
+    ['unknown unrelated gate', audit({ overrides: { gate_outcomes: {
+      'audit-verdict': { status: 'pass', enforced: true }, 'unknown-gate': { status: 'mystery', enforced: false },
+    } } }), {}],
+    ['malformed unrelated gate', audit({ overrides: { gate_outcomes: {
+      'audit-verdict': { status: 'pass', enforced: true }, 'extra-gate': { status: 'warn' },
+    } } }), {}],
     ['no changed files', audit({ overrides: { changed_files_count: 0 } }), {}],
     ['health skipped', audit({ overrides: { skipped: [{ analysis: 'health', reason: 'fixture' }], health: undefined } }), {}],
+    ['malformed skipped analysis', audit({ overrides: { skipped: [{ analysis: 'unknown', reason: 'off-by-config' }] } }), {}],
+    ['malformed workspace diagnostics', audit({ overrides: { workspace_diagnostics: {} } }), {}],
+    ['failed scope request', audit({ overrides: { request_outcomes: { 'diff-filter': { status: 'not-applied', affects: 'scope', requested: 'fixture' } } } }), {}],
     ['degraded source', audit({ overrides: { workspace_diagnostics: [{ kind: 'source-parse-degraded', path: 'src/worker.ts' }] } }), {}],
+    ['unread source', audit({ overrides: { workspace_diagnostics: [{ kind: 'source-read-failure', path: 'src/worker.ts' }] } }), {}],
+    ['skipped large source', audit({ overrides: { workspace_diagnostics: [{ kind: 'skipped-large-file', path: 'src/worker.ts' }] } }), {}],
     ['skipped coverage', audit({ overrides: { workspace_diagnostics: [{ kind: 'coverage-input-skipped', path: 'coverage-final.json' }] } }), {}],
     ['degraded coverage', audit({ overrides: { workspace_diagnostics: [{ kind: 'coverage-degraded', path: 'coverage-final.json' }] } }), {}],
     ['unmatched entry', audit({ overrides: { workspace_diagnostics: [{ kind: 'entry-pattern-unmatched', pattern: 'src/missing.ts' }] } }), {}],
@@ -166,6 +184,16 @@ test('accepts only an exact, complete Fallow audit envelope', () => {
     });
     assert.notEqual(result.state, 'verified', label);
   }
+
+  assert.equal(validateAuditOutput(run(audit()), {
+    expectedVersion: '4.3.0', expectedBase: base, expectedHead: head, requiredGates: ['guardrail-weakening'],
+  }).state, 'unverified', 'a requested guardrail must be present in machine output');
+  assert.equal(validateAuditOutput(run(audit({ overrides: { gate_outcomes: {
+    'audit-verdict': { status: 'pass', enforced: true },
+    'guardrail-weakening': { status: 'skipped', enforced: false },
+  } } })), {
+    expectedVersion: '4.3.0', expectedBase: base, expectedHead: head, requiredGates: ['guardrail-weakening'],
+  }).state, 'unverified', 'a skipped guardrail is not an observed pass');
 });
 
 test('records malformed output and runtime errors as failures, never clean reports', () => {
@@ -251,6 +279,63 @@ test('keeps absent live baseline growth explicitly not applicable', () => {
   });
   assert.equal(report.guardrails.baselineGrowth.state, 'not-applicable');
   assert.equal(report.overall_state, 'observed');
+  const removedOnHead = buildPilotReport({
+    baseSha: base,
+    headSha: head,
+    changedPaths: ['.fallowrc.jsonc'],
+    current401: { state: 'verified', report: audit({ version: '4.0.1' }) },
+    samePolicy430: { state: 'verified', report: audit() },
+    candidate430: { state: 'not-applicable', reason: 'no-production-typescript-change' },
+    guardrails430: { state: 'verified', report: audit({ overrides: { gate_outcomes: { 'guardrail-weakening': { status: 'fail', enforced: true } } } }) },
+    baselineConfigState: 'removed-or-disabled-at-head',
+  });
+  assert.equal(removedOnHead.guardrails.baselineGrowth.state, 'unverified');
+  assert.equal(removedOnHead.overall_state, 'unverified');
+});
+
+test('fails closed when a partial observed artifact has any unsuccessful workflow prerequisite', () => {
+  const observed = buildPilotReport({
+    baseSha: base,
+    headSha: head,
+    changedPaths: ['src/worker.ts'],
+    current401: { state: 'verified', report: audit({ version: '4.0.1' }) },
+    samePolicy430: { state: 'verified', report: audit() },
+    candidate430: { state: 'verified', report: audit() },
+    guardrails430: { state: 'verified', report: audit({ overrides: { gate_outcomes: { 'guardrail-weakening': { status: 'pass', enforced: true } } } }) },
+  });
+  observed.regressionFixtures = { state: 'success' };
+  const result = finalizePilotArtifact(observed, { install: 'success', regression: 'failure', report: 'success' });
+  assert.equal(result.overall_state, 'unverified');
+  assert.deepEqual(result.execution.outcomes, { install: 'success', regression: 'failure', report: 'success' });
+  assert.equal(result.execution.reason, 'workflow-step-failed');
+});
+
+test('finalizer rewrites partial evidence and emits a bounded machine-readable result', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'fallow-finalizer-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const artifact = join(directory, 'report.json');
+  const summary = join(directory, 'summary.md');
+  writeFileSync(artifact, JSON.stringify({ kind: 'fallow-4.3-shadow-pilot', schema_version: 1, overall_state: 'observed' }));
+  const result = spawnSync(process.execPath, [
+    join(repoRoot, 'scripts/fallow-shadow-finalize.mjs'), artifact, 'success', 'failure', 'success', summary,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stdout.trim();
+  assert.match(line, /^FALLOW_SHADOW_RESULT=/);
+  const machine = JSON.parse(line.slice('FALLOW_SHADOW_RESULT='.length));
+  const finalized = JSON.parse(readFileSync(artifact, 'utf8'));
+  assert.equal(machine.overall_state, 'unverified');
+  assert.equal(machine.execution.outcomes.regression, 'failure');
+  assert.equal(finalized.overall_state, 'unverified');
+  assert.match(readFileSync(summary, 'utf8'), /UNVERIFIED/);
+  assert.ok(!line.includes(directory), 'hosted machine output does not expose artifact paths');
+});
+
+test('same-policy runner keeps the advisory workflow audit flags', () => {
+  const advisory = readFileSync(join(repoRoot, '.github/workflows/fallow-advisory.yml'), 'utf8');
+  const command = advisory.match(/npm run --silent fallow:audit -- --base "\$base" --gate new-only --format json --quiet/);
+  assert.ok(command, 'existing workflow command is present');
+  assert.deepEqual(samePolicyAuditArgs('BASE'), ['audit', '--base', 'BASE', '--gate', 'new-only', '--format', 'json', '--quiet']);
 });
 
 test('reports test-only and low-confidence findings as advisory unless current policy already blocks them', () => {
@@ -488,6 +573,41 @@ test('native v4.3 baseline-growth gate catches a newly added baseline entry', (t
   assert.equal(checked.report.gate_outcomes?.['baseline-growth']?.status, 'fail');
   assert.ok(JSON.stringify(checked.report.guardrails).includes('baseline'));
   assert.notEqual(head, amendedBase);
+});
+
+test('native weakening guardrail detects a configured baseline removed from the head config', (t) => {
+  const { root } = initFixture(t, { 'src/index.ts': 'export const ok = true;\n' });
+  const baselinePath = 'fallow-health-baseline.json';
+  const saved = runCommand(fallow430, ['health', '--report-only', '--save-baseline', baselinePath, '--format', 'json', '--quiet'], root);
+  assert.equal(saved.status, 0, saved.diagnostics);
+  const configPath = join(root, '.fallowrc.jsonc');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  config.baselines = { health: baselinePath };
+  writeFileSync(configPath, JSON.stringify(config));
+  git(root, 'add', '.fallowrc.jsonc', baselinePath);
+  git(root, 'commit', '--amend', '--no-edit');
+  const base = git(root, 'rev-parse', 'HEAD');
+  const removed = { ...config };
+  delete removed.baselines;
+  const head = commitHead(root, { '.fallowrc.jsonc': JSON.stringify(removed) });
+  const result = runAudit(root, base, ['--fail-on-weakening=all']);
+  const checked = validateAuditOutput(result, {
+    expectedVersion: '4.3.0', expectedBase: base, expectedHead: head, requiredGates: ['guardrail-weakening'],
+  });
+  assert.equal(checked.state, 'verified', checked.reason);
+  assert.equal(checked.report.gate_outcomes['guardrail-weakening'].status, 'pass', 'native v4.3 does not detect this baseline removal');
+  const pilot = buildPilotReport({
+    baseSha: base,
+    headSha: head,
+    changedPaths: ['.fallowrc.jsonc'],
+    current401: { state: 'verified', report: audit({ version: '4.0.1' }) },
+    samePolicy430: { state: 'verified', report: audit() },
+    candidate430: { state: 'not-applicable', reason: 'no-production-typescript-change' },
+    guardrails430: checked,
+    baselineConfigState: 'removed-or-disabled-at-head',
+  });
+  assert.equal(pilot.guardrails.baselineGrowth.state, 'unverified');
+  assert.equal(pilot.overall_state, 'unverified');
 });
 
 test('native v4.3 weakening guardrail passes a non-weakening source edit', (t) => {
