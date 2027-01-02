@@ -28,20 +28,20 @@
     "canonicalize": "5.1.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^2.2.0",
-    "@cloudflare/vitest-plugin": "^1.13.0",
+    "@cloudflare/vite-plugin": "^2.2.3",
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "@typescript-eslint/eslint-plugin": "^8.76.0",
     "@typescript-eslint/parser": "^8.73.0",
     "@vitest/coverage-v8": "^5.1.2",
     "ajv": "^8.20.0",
     "ajv-formats": "3.0.1",
-    "cf": "1.1.0",
+    "cf": "1.4.0",
     "eslint": "^10.17.0",
     "fallow": "4.0.1",
     "tsx": "^4.23.16",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-native": "npm:typescript@7.0.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.1"
   },
   "overrides": {
