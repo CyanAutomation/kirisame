@@ -1,0 +1,97 @@
+name: Fallow 4.3.0 shadow pilot
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kirisame-fallow-shadow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shadow:
+    name: Fallow shadow report (informational)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.0
+          package-manager-cache: false
+
+      - name: Install separately locked audit tools
+        id: install
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm ci --prefix tools/fallow-shadow --ignore-scripts
+          test "$(./node_modules/.bin/fallow --version | sed -n '1s/^fallow //p')" = '4.0.1'
+          test "$(tools/fallow-shadow/node_modules/.bin/fallow --version | sed -n '1s/^fallow //p')" = '4.3.0'
+
+      - name: Run pinned v4.3.0 shadow regression fixtures
+        id: regression
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: npm run --silent fallow:shadow:test
+
+      - name: Run side-by-side audit on the exact PR head
+        id: report
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FALLOW_SHADOW_TEST_STATE: ${{ steps.regression.outcome }}
+          SHADOW_REPORT: ${{ runner.temp }}/fallow-shadow-report.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail_report() {
+            cat > "$SHADOW_REPORT" <<'JSON'
+          {"kind":"fallow-4.3-shadow-pilot","schema_version":1,"overall_state":"unverified","failure":"merge-base-or-head-preflight-failed"}
+          JSON
+            printf '\n## Fallow 4.3.0 shadow pilot — UNVERIFIED\n\nThe report runner could not prove the exact PR head and one unique merge base. No clean result was produced.\n' >> "$GITHUB_STEP_SUMMARY"
+          }
+          base=''
+          if [[ ! "${PR_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || [[ ! "${PR_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || [[ "$(git rev-parse HEAD)" != "$PR_HEAD_SHA" ]]; then
+            fail_report
+            exit 0
+          fi
+          if ! base="$(bash scripts/resolve-fallow-merge-base.sh "$PR_BASE_SHA")" || [[ ! "$base" =~ ^[0-9a-f]{40}$ ]]; then
+            fail_report
+            exit 0
+          fi
+          node scripts/fallow-shadow.mjs --base "$base" --head "$PR_HEAD_SHA" --report "$SHADOW_REPORT" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Finalize shadow evidence and emit machine result
+        id: finalize
+        if: always()
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          REGRESSION_OUTCOME: ${{ steps.regression.outcome }}
+          REPORT_OUTCOME: ${{ steps.report.outcome }}
+          SHADOW_REPORT: ${{ runner.temp }}/fallow-shadow-report.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/fallow-shadow-finalize.mjs "$SHADOW_REPORT" "$INSTALL_OUTCOME" "$REGRESSION_OUTCOME" "$REPORT_OUTCOME" "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain bounded shadow report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fallow-shadow-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fallow-shadow-report.json
+          retention-days: 7
+          if-no-files-found: warn
